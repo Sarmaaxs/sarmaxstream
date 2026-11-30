@@ -5,29 +5,6 @@ import { AUDIO_OPTIONS, ANIME_SOURCES } from "@/lib/anime";
 import { useAutoServer } from "@/lib/useAutoServer";
 
 const SERVER_KEY = "sarmaxstream:anime-server";
-const SAFE_KEY = "sarmaxstream:anime-popup-block";
-
-// Pop-up blocker for the embedded video: the sandbox lets the player run,
-// but blocks it from opening new tabs or redirecting your whole page.
-// This lets popups open (so the player's own script doesn't refuse to run —
-// most of it hits the browser's native popup blocker or an ad blocker anyway),
-// but leaves out allow-top-navigation, so the player can NEVER redirect your
-// whole page away. That's the one thing this sandbox guarantees.
-const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-presentation allow-popups allow-popups-to-escape-sandbox";
-
-const IS_MOBILE = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-
-function readSafe() {
-  try {
-    const v = localStorage.getItem(SAFE_KEY);
-    if (v) return v === "on";
-  } catch {
-    /* ignore */
-  }
-  // No saved choice yet: on for desktop, off for mobile (many mobile embeds
-  // refuse to play at all inside a sandboxed iframe and show "sandbox detected").
-  return !IS_MOBILE;
-}
 
 const SOURCE_IDS = ANIME_SOURCES.map((x) => x.id);
 
@@ -72,25 +49,14 @@ export default function AnimePlayer({
   onEpisodeChange,
 }) {
   const [loading, setLoading] = useState(true);
-  const [safe, setSafe] = useState(readSafe);
 
-  const toggleSafe = () => {
-    const next = !safe;
-    setSafe(next);
-    setLoading(true);
-    try {
-      localStorage.setItem(SAFE_KEY, next ? "on" : "off");
-    } catch {
-      /* ignore */
-    }
-  };
   const a = AUDIO_OPTIONS.includes(audio) ? audio : AUDIO_OPTIONS[0];
   const urlFor = (i) => ANIME_SOURCES[i].url(encodeURIComponent(malId), encodeURIComponent(episode), a);
   // If a server is down or never loads, the next one is tried automatically.
   const { index, onLoad, failedAll, retry } = useAutoServer({
     ids: SOURCE_IDS,
     storageKey: SERVER_KEY,
-    resetKey: `${malId}|${episode}|${a}|${open}|${safe}`,
+    resetKey: `${malId}|${episode}|${a}|${open}`,
     getSrc: urlFor,
   });
   const src = urlFor(index);
@@ -98,7 +64,7 @@ export default function AnimePlayer({
   // Show the spinner again whenever the episode / audio changes.
   useEffect(() => {
     if (open) setLoading(true);
-  }, [open, src, safe]);
+  }, [open, src]);
 
   // Save progress for "Continue Watching".
   useEffect(() => {
@@ -157,9 +123,8 @@ export default function AnimePlayer({
           </div>
         ) : (
         <iframe
-          key={`${src}|${safe}`}
+          key={src}
           src={src}
-          sandbox={safe ? SANDBOX : undefined}
           title={`${title} episode ${episode}`}
           allowFullScreen
           referrerPolicy="origin"
@@ -169,25 +134,6 @@ export default function AnimePlayer({
           onLoad={() => { setLoading(false); onLoad(); }}
         />
         )}
-      </div>
-
-      <div className="px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar border-t border-border/40">
-        <button
-          type="button"
-          onClick={toggleSafe}
-          aria-pressed={safe}
-          title="Stops the page itself from being redirected. New-tab pop-ups may still slip through; a browser ad blocker like uBlock Origin catches most of those."
-          className={`shrink-0 h-8 px-4 rounded-full text-xs font-semibold border transition ${
-            safe
-              ? "bg-white/10 border-primary/60 text-foreground"
-              : "bg-white/5 border-border/60 text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          Block redirects: {safe ? "On" : "Off"}
-        </button>
-        <span className="shrink-0 ml-1 text-[11px] text-muted-foreground/70">
-          Not playing? Try Sub/Dub, or turn redirect blocking off.
-        </span>
       </div>
 
       <div className="px-4 sm:px-6 py-2 flex items-center justify-between gap-3 border-t border-border/40">
