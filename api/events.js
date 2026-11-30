@@ -17,7 +17,7 @@ export default async function handler(req, res) {
   // /api/health is rewritten here (vercel.json) so it does not count as its own serverless function.
   if (req.query && req.query.__h === '1') return health(req, res);
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
-  if (!rateLimit(req, res, { name: 'events', max: 30, windowMs: 60 * 1000 })) return undefined;
+  if (!(await rateLimit(req, res, { name: 'events', max: 30, windowMs: 60 * 1000 }))) return undefined;
 
   const body = parseBody(req);
   const list = Array.isArray(body.events) ? body.events.slice(0, 50) : [];
