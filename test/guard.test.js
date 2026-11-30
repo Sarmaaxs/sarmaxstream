@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clientIp, rateLimit } from '../api/_guard.js';
+import { clientIp, rateLimit } from '../server/guard.js';
 
 function response() {
   return {

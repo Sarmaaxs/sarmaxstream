@@ -1,8 +1,8 @@
 // api/recommend.js: GET /api/recommend?user=KEY&limit=20
 // Scores one listener's own history and returns their top tracks.
 // Each event counts for more or less, and older events fade (half-life 14 days).
-import { rateLimit } from './_guard.js';
-import { sb, sbReady } from './_sb.js';
+import { rateLimit } from '../server/guard.js';
+import { sb, sbReady } from '../server/sb.js';
 
 const KEY = /^[A-Za-z0-9_-]{16,64}$/;
 const HALF_LIFE_DAYS = 14;

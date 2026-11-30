@@ -3,7 +3,7 @@
 // Returns { videos: [{ id, title, channel, thumbnail, duration }] }.
 // Uses the YOUTUBE_API_KEY you already have. Results are cached for 30 minutes
 // (search costs 100 quota units, so this protects your daily quota).
-import { rateLimit, makeCache } from './_guard.js';
+import { rateLimit, makeCache } from '../server/guard.js';
 
 const cache = makeCache({ ttlMs: 30 * 60 * 1000, max: 500 });
 const ID = /^[A-Za-z0-9_-]{11}$/;

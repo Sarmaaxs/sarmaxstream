@@ -9,7 +9,7 @@
 // (optional, comma-separated) are only extra backups tried after it.
 //   REALMUSIC_API_KEY   (optional)
 
-import { rateLimit, parseBody } from './_guard.js';
+import { rateLimit, parseBody } from '../server/guard.js';
 
 const RAILWAY_COBALT = 'https://cobalt-tools-production-0cd6.up.railway.app';
 const YT_ID = /^[A-Za-z0-9_-]{11}$/;

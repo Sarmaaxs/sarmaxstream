@@ -3,7 +3,7 @@
 // Sources: LRCLIB (many lookups at once), NetEase (second synced source), lyrics.ovh (written only).
 // No env vars needed; none of them require a key.
 
-import { rateLimit } from './_guard.js';
+import { rateLimit } from '../server/guard.js';
 
 function cleanTitle(title) {
   return (title || '')

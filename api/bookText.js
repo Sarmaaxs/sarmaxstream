@@ -1,7 +1,7 @@
 // api/bookText.js — returns the plain text of a Project Gutenberg book.
 // GET /api/bookText?id=1342
 // Only ever fetches gutenberg.org, and only by numeric id (no open proxy).
-import { rateLimit } from './_guard.js';
+import { rateLimit } from '../server/guard.js';
 
 const MAX_CHARS = 3_800_000; // stay under Vercel's ~4.5 MB response limit
 

@@ -1,6 +1,6 @@
 // api/stream.js — GET /api/stream?id=aud_XXXX | jam_12345
 // Redirects the <audio> element to the real stream, so API keys stay on the server.
-import { rateLimit, makeCache } from './_guard.js';
+import { rateLimit, makeCache } from '../server/guard.js';
 
 const cache = makeCache({ ttlMs: 10 * 60 * 1000, max: 500 });
 

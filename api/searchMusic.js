@@ -18,9 +18,9 @@
 //     keystroke) — one extra network call, not per-result, so it stays fast
 //     and won't hit iTunes' rate limits.
 
-import { rateLimit, makeCache, parseBody } from './_guard.js';
-import { searchFree } from './_free.js';
-import { searchCatalog } from './_catalog.js';
+import { rateLimit, makeCache, parseBody } from '../server/guard.js';
+import { searchFree } from '../server/free.js';
+import { searchCatalog } from '../server/catalog.js';
 
 const HARD_JUNK = /reaction|\b8d audio\b|slowed|sped up|nightcore|tutorial|karaoke|behind the scenes|full album|compilation|\b1 hour\b|\b1hr\b|greatest hits|best of|beatport|discograph/i;
 const SOFT_JUNK = /lyric|cover|remix|live at|acoustic|instrumental/i;

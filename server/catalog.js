@@ -1,4 +1,4 @@
-// api/_catalog.js — song SEARCH from free catalogs that have no daily quota:
+// server/catalog.js — song SEARCH from free catalogs that have no daily quota:
 // Deezer (primary) and iTunes (backup). They return metadata only (title, artist, cover, length).
 // Playback is resolved later, per click, by /api/resolve (Audius -> Jamendo -> YouTube).
 //

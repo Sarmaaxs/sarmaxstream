@@ -8,7 +8,7 @@
 //   1) try Gutendex, 2) if it hasn't answered in ~3s ALSO ask Gutenberg's own
 //   OPDS catalog and take whichever answers first, 3) fall back to the last good
 //   answer we remember, 4) finally a built-in shelf of classics. It never just fails.
-import { rateLimit, makeCache, parseBody } from './_guard.js';
+import { rateLimit, makeCache, parseBody } from '../server/guard.js';
 
 const fresh = makeCache({ ttlMs: 30 * 60 * 1000, max: 300 });
 const stale = makeCache({ ttlMs: 24 * 60 * 60 * 1000, max: 300 });

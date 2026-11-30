@@ -4,7 +4,7 @@
 //   2. Jamendo  (same artist, same title)
 //   3. YouTube  (one search, cached for 30 days, so quota is only spent once per song)
 // Returns { videoId, source } where videoId is aud_… / jam_… / a YouTube id.
-import { rateLimit, makeCache } from './_guard.js';
+import { rateLimit, makeCache } from '../server/guard.js';
 
 const cache = makeCache({ ttlMs: 24 * 60 * 60 * 1000, max: 2000 });
 

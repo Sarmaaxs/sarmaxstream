@@ -1,4 +1,4 @@
-// api/_free.js — free music sources searched BEFORE YouTube: Audius + Jamendo.
+// server/free.js — free music sources searched BEFORE YouTube: Audius + Jamendo.
 // Env vars (set in Vercel, never commit them):
 //   AUDIUS_API_KEY      Audius API key
 //   JAMENDO_CLIENT_ID   Jamendo client id

@@ -1,8 +1,8 @@
-// api/_health.js — private health check. Served at /api/health through a rewrite to /api/events?__h=1
+// server/health.js — private health check. Served at /api/health through a rewrite to /api/events?__h=1
 // (see vercel.json) so it does not count as its own serverless function on the Hobby plan.
 // Shows which env vars exist (never their values) and live-tests each music source.
-import { rateLimit } from './_guard.js';
-import { searchAudius, searchJamendo } from './_free.js';
+import { rateLimit } from './guard.js';
+import { searchAudius, searchJamendo } from './free.js';
 
 export default async function handler(req, res) {
   // Private: set HEALTH_KEY in Vercel, then open /api/health?key=YOURKEY. Without it this page does not exist.

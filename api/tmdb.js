@@ -3,7 +3,7 @@
 // Needs ONE of these environment variables on Vercel:
 //   TMDB_TOKEN    (the long "API Read Access Token")   — preferred
 //   TMDB_API_KEY  (the short v3 key)
-import { rateLimit, makeCache, parseBody } from './_guard.js';
+import { rateLimit, makeCache, parseBody } from '../server/guard.js';
 
 const cache = makeCache({ ttlMs: 15 * 60 * 1000, max: 600 });
 
