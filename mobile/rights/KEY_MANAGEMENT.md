@@ -1,0 +1,1 @@
+The matching private signing key is delivered separately to the project owner. Do not commit it, upload it to GitHub, put it in an APK, or paste it into chat. If it is exposed, rotate the key: generate a new P-256 ECDSA key pair, replace the embedded X.509 public key in `RightsAuthorization.java`, sign a fresh catalog with the new private key, and rebuild the APK.

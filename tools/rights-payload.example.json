@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "records": [
+    {
+      "contentKey": "movie:TMDB_ID",
+      "title": "Example public-domain film",
+      "mediaType": "movie",
+      "season": 0,
+      "episode": 0,
+      "magnet": "magnet:?xt=urn:btih:REPLACE_WITH_40_HEX_INFOHASH&dn=Example",
+      "infoHash": "replace_with_40_hex_infohash",
+      "license": "public-domain",
+      "rightsUrl": "https://example.org/rights-statement",
+      "expiresAt": 1893456000
+    },
+    {
+      "contentKey": "tv:TMDB_ID:1:1",
+      "title": "Example authorized series — S01E01",
+      "mediaType": "tv",
+      "season": 1,
+      "episode": 1,
+      "magnet": "magnet:?xt=urn:btih:REPLACE_WITH_40_HEX_INFOHASH&dn=ExampleEpisode",
+      "infoHash": "replace_with_40_hex_infohash",
+      "license": "creator-permission",
+      "rightsUrl": "https://example.org/permission-document",
+      "expiresAt": 1893456000
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "records": [
+    {
+      "contentKey": "movie:12345",
+      "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+      "infoHash": "0123456789abcdef0123456789abcdef01234567"
+    }
+  ]
+}
