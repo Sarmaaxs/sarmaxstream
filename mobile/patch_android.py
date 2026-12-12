@@ -16,28 +16,47 @@ PERMISSIONS = [
 
 
 def add_permissions(manifest_text: str) -> str:
-    existing = set(re.findall(r'<uses-permission[^>]*android:name="([^"]+)"', manifest_text))
+    existing = set(
+        re.findall(
+            r'<uses-permission[^>]*android:name="([^"]+)"',
+            manifest_text
+        )
+    )
     missing = [p for p in PERMISSIONS if p not in existing]
+
     if not missing:
         return manifest_text
-    block = "\n".join(f'    <uses-permission android:name="{p}" />' for p in missing)
+
+    block = "\n".join(
+        f'    <uses-permission android:name="{p}" />'
+        for p in missing
+    )
     return manifest_text.replace("</manifest>", f"{block}\n</manifest>")
 
 
 def main():
-    root = Path(__file__).resolve().parent.parent
-    manifest_path = root / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
+    mobile_dir = Path(__file__).resolve().parent
+    manifest_path = (
+        mobile_dir
+        / "android"
+        / "app"
+        / "src"
+        / "main"
+        / "AndroidManifest.xml"
+    )
+
     if not manifest_path.exists():
         print(f"Manifest not found: {manifest_path}", file=sys.stderr)
         sys.exit(1)
+
     original = manifest_path.read_text(encoding="utf-8")
     patched = add_permissions(original)
+
     if patched != original:
         manifest_path.write_text(patched, encoding="utf-8")
         print(f"Patched {manifest_path}")
     else:
         print("No changes needed")
-
 
 if __name__ == "__main__":
     main()
