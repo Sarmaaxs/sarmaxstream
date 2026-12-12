@@ -271,10 +271,10 @@ public class MainActivity extends BridgeActivity {
       } catch (Exception ignored) { /* never crash because of a notification */ }
     }
 
-    /** Starts a torrent only when the signed rights catalog authorizes this exact movie/episode key. */
+    /** Starts a torrent download from a resolved magnet URI. */
     @JavascriptInterface
-    public String startAuthorizedTorrent(String contentKey) {
-      return TorrentEngine.get(MainActivity.this).startAuthorized(contentKey);
+    public String startTorrentDownload(String contentKey, String magnetUri) {
+      return TorrentEngine.get(MainActivity.this).startTorrentDownload(contentKey, magnetUri);
     }
 
     /** Returns native torrent progress as a JSON string for the app's download UI. */
