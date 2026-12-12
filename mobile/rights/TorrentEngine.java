@@ -47,6 +47,11 @@ final class TorrentEngine {
         this.appContext = context.getApplicationContext();
     }
 
+    // Compatibility entry point if MainActivity calls startAuthorized(contentKey)
+    String startAuthorized(String contentKey) {
+        return startTorrentDownload(contentKey, null);
+    }
+
     String startTorrentDownload(String contentKey, String magnetUri) {
         if (contentKey == null || contentKey.isEmpty() || contentKey.length() > 180) {
             return error("Invalid content identifier.");
@@ -111,7 +116,7 @@ final class TorrentEngine {
 
             String hash = contentHashes.get(contentKey);
             if (hash != null && session != null) {
-                TorrentHandle handle = session.find(new Sha1Hash(hash));
+                TorrentHandle handle = session.find(Sha1Hash.parseHex(hash));
                 if (handle != null && handle.isValid()) {
                     TorrentStatus s = handle.status();
                     if (s.isFinished() || s.isSeeding()) {
@@ -151,7 +156,7 @@ final class TorrentEngine {
         try {
             String hash = contentHashes.get(contentKey);
             if (hash == null || session == null) return false;
-            TorrentHandle handle = session.find(new Sha1Hash(hash));
+            TorrentHandle handle = session.find(Sha1Hash.parseHex(hash));
             if (handle == null || !handle.isValid()) return false;
             if (resume) {
                 handle.resume();
