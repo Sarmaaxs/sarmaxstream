@@ -34,7 +34,6 @@ import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.RequiresApi;
-import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
@@ -51,23 +50,24 @@ import java.util.HashMap;
  *
  *  1. POP-UP SHIELD      pop-ups / outside redirects from video players are swallowed (never reach Chrome)
  *  2. BACK BUTTON        asks the page what to do; on Home it sends the app to the background, never closes it
- *  3. BACKGROUND AUDIO   while music plays a foreground service keeps the app (and the sound) alive
- *  4. COMES BACK         remembers the last page and reopens it after hours; recovers if Android killed the web view
- *  5. NOTIFICATION       cover art, Previous / Pause / Next and a seek bar (see AudioKeepAliveService)
- *  6. VIDEO              real full-screen (landscape) for video players, and the screen stays on while watching
- *  7. SHORTCUTS + WIDGET long-press the app icon, or add the home-screen widget
- *  8. REAL FILES         music and books can be saved to the phone's Music / Download folders
- *  9. APP LOCK           optional fingerprint / screen-lock when the app is opened
- * 10. SHARE              the Android share sheet
+ *  3. COMES BACK         remembers the last page and reopens it after hours; recovers if Android killed the web view
+ *  4. VIDEO              real full-screen (landscape) for video players, and the screen stays on while watching
+ *  5. SHORTCUTS + WIDGET long-press the app icon, or add the home-screen widget
+ *  6. REAL FILES         files can be saved to the phone's Download folder
+ *  7. APP LOCK           optional fingerprint / screen-lock when the app is opened
+ *  8. SHARE              the Android share sheet
  */
 public class MainActivity extends BridgeActivity {
-  private static final String[] OWN_HOSTS = { "sarmaxstreams.vercel.app", "localhost" };
+  private static final String[] OWN_HOSTS = {
+      "sarmaxs.dpdns.org",
+      "sarmaxstreams.vercel.app",
+      "localhost"
+  };
   private static final long RESTORE_MAX_AGE = 7L * 24 * 60 * 60 * 1000;
   private static final long LOCK_AFTER_MS = 30L * 1000;
   private static final int REQ_UNLOCK = 4711;
 
   static volatile MainActivity current;
-  private volatile boolean keepAlive = false;
   private String pendingIntentUrl = null;
   private View customView = null;
   private WebChromeClient.CustomViewCallback customCallback = null;
@@ -111,7 +111,7 @@ public class MainActivity extends BridgeActivity {
     } catch (Exception e) { return true; }
   }
 
-  /** Runs a piece of JavaScript in the web page (used by the notification buttons). */
+  /** Runs a piece of JavaScript in the web page. */
   static void callJs(final String js) {
     final MainActivity a = current;
     if (a == null) return;
@@ -247,30 +247,6 @@ public class MainActivity extends BridgeActivity {
       });
     }
 
-    /** Song, play state and position changed: update notification, lock screen and widget. */
-    @JavascriptInterface
-    public void setMedia(boolean isPlaying, String title, String artist, String art, long durMs, long posMs) {
-      keepAlive = isPlaying;
-      try {
-        String np = (title == null ? "" : title) + (artist != null && !artist.isEmpty() ? " \u2014 " + artist : "");
-        prefs().edit().putString("np", np).apply();
-        SxWidgetProvider.refresh(MainActivity.this);
-        AudioKeepAliveService svc = AudioKeepAliveService.instance;
-        if (svc != null) {
-          svc.update(title, artist, art, isPlaying, durMs, posMs);
-        } else if (isPlaying) {
-          Intent i = new Intent(MainActivity.this, AudioKeepAliveService.class);
-          i.putExtra("title", title);
-          i.putExtra("artist", artist);
-          i.putExtra("art", art);
-          i.putExtra("playing", true);
-          i.putExtra("dur", durMs);
-          i.putExtra("pos", posMs);
-          ContextCompat.startForegroundService(MainActivity.this, i);
-        }
-      } catch (Exception ignored) { /* never crash because of a notification */ }
-    }
-
     /** Starts a torrent download from a resolved magnet URI. */
     @JavascriptInterface
     public String startTorrentDownload(String contentKey, String magnetUri) {
@@ -293,20 +269,7 @@ public class MainActivity extends BridgeActivity {
       return TorrentEngine.get(MainActivity.this).resume(contentKey);
     }
 
-    /** Older web versions: only play / stop. */
-    @JavascriptInterface
-    public void setPlaying(boolean playing, String title, String artist) {
-      keepAlive = playing;
-      try {
-        if (playing) {
-          setMedia(true, title, artist, "", 0, 0);
-        } else {
-          stopService(new Intent(MainActivity.this, AudioKeepAliveService.class));
-        }
-      } catch (Exception ignored) { }
-    }
-
-    // ----- saving real files (Music / Download folders) -----
+    // ----- saving real files (Download folder) -----
 
     @JavascriptInterface
     public synchronized int beginFile(String name, String mime, String kind) {
@@ -318,16 +281,9 @@ public class MainActivity extends BridgeActivity {
           ContentValues v = new ContentValues();
           v.put(MediaStore.MediaColumns.DISPLAY_NAME, safe);
           v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-          Uri collection;
-          if ("music".equals(kind)) {
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Music/Sarmaxstream");
-            collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
-            f.label = "Music/Sarmaxstream";
-          } else {
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Sarmaxstream");
-            collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
-            f.label = "Download/Sarmaxstream";
-          }
+          v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Sarmaxstream");
+          Uri collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+          f.label = "Download/Sarmaxstream";
           v.put(MediaStore.MediaColumns.IS_PENDING, 1);
           Uri uri = cr.insert(collection, v);
           if (uri == null) return -1;
@@ -427,7 +383,7 @@ public class MainActivity extends BridgeActivity {
     final WebSettings settings = webView.getSettings();
     settings.setSupportMultipleWindows(false);               // window.open() can never create a window
     settings.setJavaScriptCanOpenWindowsAutomatically(false); // no pop-ups without a tap
-    settings.setMediaPlaybackRequiresUserGesture(false);      // lets the next song start in the background
+    settings.setMediaPlaybackRequiresUserGesture(false);
 
     // where did the person stop last time?
     try {
@@ -521,12 +477,6 @@ public class MainActivity extends BridgeActivity {
       }
     });
 
-    // Android 13+: allow the "playing" notification to show
-    if (Build.VERSION.SDK_INT >= 33
-        && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-      requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 7);
-    }
-
     // app lock: hide recent-apps preview and ask right away when the app starts
     if (lockEnabled()) {
       getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -558,16 +508,6 @@ public class MainActivity extends BridgeActivity {
     } catch (Exception ignored) { }
   }
 
-  /** While music plays, do not let Android freeze the web view when the screen turns off or the app is left. */
-  private void keepWebViewAlive() {
-    if (!keepAlive) return;
-    try {
-      WebView w = getBridge().getWebView();
-      w.onResume();
-      w.resumeTimers();
-    } catch (Exception ignored) { }
-  }
-
   @Override
   public void onResume() {
     super.onResume();
@@ -582,13 +522,11 @@ public class MainActivity extends BridgeActivity {
     super.onPause();
     if (!authInProgress && lockView == null) pausedAt = System.currentTimeMillis();
     saveState();
-    keepWebViewAlive();
   }
 
   @Override
   public void onStop() {
     super.onStop();
     saveState();
-    keepWebViewAlive();
   }
 }
