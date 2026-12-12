@@ -4,23 +4,20 @@ import re
 import sys
 from pathlib import Path
 
-HOST = "https://sarmaxstreams.vercel.app"
+HOST = "https://sarmaxs.dpdns.org"
 PKG = "com.sarmaxstream.app"
 
 PERMISSIONS = [
     "android.permission.INTERNET",
     "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.FOREGROUND_SERVICE",
-    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.WAKE_LOCK",
     "android.permission.USE_BIOMETRIC",
 ]
 
 SHORTCUTS = [
-    ("music", "sx_sc_music", "Music", "/music"),
     ("search", "sx_sc_search", "Search", "/search"),
-    ("books", "sx_sc_books", "Books", "/books"),
     ("anime", "sx_sc_anime", "Anime", "/anime"),
 ]
 
@@ -42,14 +39,6 @@ def patch_manifest(manifest_text: str) -> str:
             f'    <uses-permission android:name="{p}" />' for p in missing_perms
         )
         updated = updated.replace("</manifest>", f"{perm_block}\n</manifest>", 1)
-
-    if "AudioKeepAliveService" not in updated:
-        svc = (
-            '        <service android:name=".AudioKeepAliveService" '
-            'android:exported="false" '
-            'android:foregroundServiceType="mediaPlayback" />\n'
-        )
-        updated = updated.replace("</application>", svc + "</application>", 1)
 
     if "SxWidgetProvider" not in updated:
         rcv = (
@@ -152,13 +141,11 @@ def write_widget_and_shortcuts(res_dir: Path, values_dir: Path) -> None:
         '    <TextView android:id="@+id/sx_np" android:layout_width="match_parent"\n'
         '        android:layout_height="wrap_content" android:layout_marginTop="2dp"\n'
         '        android:layout_marginBottom="10dp" android:maxLines="1"\n'
-        '        android:ellipsize="end" android:text="Nothing playing"\n'
+        '        android:ellipsize="end" android:text="Ready"\n'
         '        android:textColor="#CCFFFFFF" android:textSize="13sp" />\n'
         '    <LinearLayout android:layout_width="match_parent"\n'
         '        android:layout_height="wrap_content" android:orientation="horizontal">\n'
-        + widget_btn("sx_btn_music", "Music")
         + widget_btn("sx_btn_search", "Search")
-        + widget_btn("sx_btn_books", "Books")
         + widget_btn("sx_btn_anime", "Anime", is_last=True)
         + "    </LinearLayout>\n"
         "</LinearLayout>\n"
@@ -169,7 +156,7 @@ def write_widget_and_shortcuts(res_dir: Path, values_dir: Path) -> None:
     if strings_path.exists():
         st = strings_path.read_text(encoding="utf-8")
         wanted = [(rid, label) for _sid, rid, label, _p in SHORTCUTS] + [
-            ("sx_widget_desc", "Quick buttons and what is playing")
+            ("sx_widget_desc", "Quick shortcuts")
         ]
         extra = "".join(
             f'    <string name="{rid}">{label}</string>\n'
