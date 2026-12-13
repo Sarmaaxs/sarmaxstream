@@ -10,44 +10,41 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.widget.RemoteViews;
 
-/** Home-screen widget: shows what is playing and has quick buttons for Music, Search, Books and Anime. */
 public class SxWidgetProvider extends AppWidgetProvider {
-  private static final String HOST = "https://sarmaxstreams.vercel.app";
+  private static final String HOST = "https://sarmaxs.dpdns.org";
 
-  @Override
-  public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
-    for (int id : ids) manager.updateAppWidget(id, build(context));
+  private static PendingIntent link(Context ctx, String path, int reqCode) {
+    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(HOST + path), ctx, MainActivity.class);
+    i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+    return PendingIntent.getActivity(ctx, reqCode, i, flags);
   }
 
-  static RemoteViews build(Context ctx) {
-    RemoteViews rv = new RemoteViews(ctx.getPackageName(), R.layout.sx_widget);
-    String np = "";
-    try {
-      SharedPreferences sp = ctx.getSharedPreferences("sx_state", Context.MODE_PRIVATE);
-      np = sp.getString("np", "");
-    } catch (Exception ignored) { }
-    rv.setTextViewText(R.id.sx_np, np != null && !np.isEmpty() ? np : "Nothing playing");
-    rv.setOnClickPendingIntent(R.id.sx_btn_music, link(ctx, "/music", 1));
-    rv.setOnClickPendingIntent(R.id.sx_btn_search, link(ctx, "/search", 2));
-    rv.setOnClickPendingIntent(R.id.sx_btn_books, link(ctx, "/books", 3));
-    rv.setOnClickPendingIntent(R.id.sx_btn_anime, link(ctx, "/anime", 4));
-    rv.setOnClickPendingIntent(R.id.sx_np, link(ctx, "/music", 5));
-    return rv;
+  static void updateAll(Context ctx, AppWidgetManager mgr, int[] ids) {
+    if (ids == null || ids.length == 0) return;
+    SharedPreferences sp = ctx.getSharedPreferences("sx_state", Context.MODE_PRIVATE);
+    String np = sp.getString("np", "");
+
+    for (int id : ids) {
+      RemoteViews rv = new RemoteViews(ctx.getPackageName(), R.layout.sx_widget);
+      rv.setTextViewText(R.id.sx_np, np != null && !np.isEmpty() ? np : "Ready");
+      rv.setOnClickPendingIntent(R.id.sx_btn_search, link(ctx, "/search", 2));
+      rv.setOnClickPendingIntent(R.id.sx_btn_anime, link(ctx, "/anime", 4));
+      rv.setOnClickPendingIntent(R.id.sx_np, link(ctx, "/search", 5));
+      mgr.updateAppWidget(id, rv);
+    }
   }
 
-  private static PendingIntent link(Context ctx, String path, int code) {
-    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(HOST + path));
-    i.setClass(ctx, MainActivity.class);
-    i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-    return PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-  }
-
-  /** Called by the app when the song changes. */
   static void refresh(Context ctx) {
     try {
-      AppWidgetManager m = AppWidgetManager.getInstance(ctx);
-      int[] ids = m.getAppWidgetIds(new ComponentName(ctx, SxWidgetProvider.class));
-      for (int id : ids) m.updateAppWidget(id, build(ctx));
+      AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
+      int[] ids = mgr.getAppWidgetIds(new ComponentName(ctx, SxWidgetProvider.class));
+      updateAll(ctx, mgr, ids);
     } catch (Exception ignored) { }
+  }
+
+  @Override
+  public void onUpdate(Context ctx, AppWidgetManager mgr, int[] appWidgetIds) {
+    updateAll(ctx, mgr, appWidgetIds);
   }
 }
