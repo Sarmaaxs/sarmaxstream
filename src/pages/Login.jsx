@@ -92,6 +92,7 @@ export default function Login() {
 
   return (
     <AuthLayout
+      icon={Lock}
       title="Welcome back"
       subtitle="Sign in to continue to Sarmaxstream."
       footer={
