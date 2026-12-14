@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useParams, Link, useLocation } from "react-router-dom";
-import { Play, Star, Clock, Calendar } from "lucide-react";
+import { Play, Star, Clock, Calendar, Download, Loader2 } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import BackButton from "@/components/BackButton";
 import WatchlistButton from "@/components/WatchlistButton";
@@ -9,12 +9,13 @@ import VideoPlayer from "@/components/VideoPlayer";
 import MovieRow from "@/components/MovieRow";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { tmdbDetails, tmdbSeason, backdropUrl, imageUrl } from "@/lib/tmdb";
+import { findBestTorrents } from "@/lib/torrentSearch";
 
 export default function TitleDetail() {
   const { type, id } = useParams();
   const location = useLocation();
   const autoplayRef = useRef(false);
-  const resumeRef = useRef(null); // { season, episode } when the app is reopened mid-watch
+  const resumeRef = useRef(null);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -22,9 +23,13 @@ export default function TitleDetail() {
   const [episodes, setEpisodes] = useState([]);
   const [seasonLoading, setSeasonLoading] = useState(false);
   const [player, setPlayer] = useState({ open: false, season: null, episode: null });
+  const [dlState, setDlState] = useState({ status: "idle", progress: 0, text: "" });
+
+  const contentKey = `${type || "movie"}_${id}`;
 
   useEffect(() => {
     setPlayer({ open: false, season: null, episode: null });
+    setDlState({ status: "idle", progress: 0, text: "" });
     autoplayRef.current = !!(location.state && location.state.autoplay);
     resumeRef.current = (location.state && location.state.resume) || null;
   }, [type, id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -75,11 +80,11 @@ export default function TitleDetail() {
   }, [type, id, season, data]);
 
   useEffect(() => {
-    if (!autoplayRef.current || !data || String(data.id) !== String(id)) return; // wait until THIS title has loaded
+    if (!autoplayRef.current || !data || String(data.id) !== String(id)) return;
     if (type === "tv") {
       if (!episodes.length) return;
       const r = resumeRef.current;
-      if (r && r.season && r.season !== season) return; // wait for the saved season's episodes
+      if (r && r.season && r.season !== season) return;
       autoplayRef.current = false;
       resumeRef.current = null;
       setPlayer({ open: true, season, episode: (r && r.episode) || episodes[0].episode_number || 1 });
@@ -89,7 +94,6 @@ export default function TitleDetail() {
     }
   }, [data, episodes, type, season, id]);
 
-  // remember what is being watched, so reopening the app puts you back in the player
   useEffect(() => {
     try {
       if (player.open) {
@@ -99,6 +103,33 @@ export default function TitleDetail() {
       }
     } catch { /* ignore */ }
   }, [player.open, player.season, player.episode, type, id]);
+
+  useEffect(() => {
+    if (!["searching", "downloading", "encrypting"].includes(dlState.status)) return;
+    const bridge = window.SxNative;
+    if (!bridge?.torrentStatus) return;
+
+    const timer = setInterval(() => {
+      try {
+        const raw = bridge.torrentStatus(contentKey);
+        const info = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (!info) return;
+        if (info.state === "complete") {
+          setDlState({ status: "complete", progress: 100, text: "Saved encrypted in app" });
+        } else if (info.state === "error") {
+          setDlState({ status: "error", progress: 0, text: info.message || "Download error" });
+        } else {
+          setDlState({
+            status: info.state || "downloading",
+            progress: Number(info.progress || 0),
+            text: info.message || `Downloading ${Number(info.progress || 0)}%`,
+          });
+        }
+      } catch { /* ignore */ }
+    }, 2000);
+
+    return () => clearInterval(timer);
+  }, [dlState.status, contentKey]);
 
   if (loading) {
     return (
@@ -131,7 +162,7 @@ export default function TitleDetail() {
     .filter((r) => r.poster_path && !seen.has(r.id) && seen.add(r.id))
     .map((r) => ({ ...r, media_type: r.media_type || type }))
     .slice(0, 24);
-  const seasons = (data.seasons || []).filter((s) => s.season_number > 0 || s.season_number === 0 && s.episode_count > 0);
+  const seasons = (data.seasons || []).filter((s) => s.season_number > 0 || (s.season_number === 0 && s.episode_count > 0));
 
   const play = () => {
     if (type === "tv") {
@@ -142,13 +173,48 @@ export default function TitleDetail() {
     }
   };
 
+  const handleDownload = async () => {
+    const bridge = window.SxNative;
+    if (!bridge?.startTorrentDownload) {
+      setDlState({ status: "error", progress: 0, text: "Torrent engine available in Android app" });
+      return;
+    }
+
+    setDlState({ status: "searching", progress: 0, text: "Finding torrent..." });
+    const matches = await findBestTorrents({
+      title,
+      year,
+      apiBaseUrl: import.meta.env.VITE_API_URL,
+    });
+
+    const best = matches.find((m) => m.magnet);
+    if (!best) {
+      setDlState({ status: "error", progress: 0, text: "No torrent found" });
+      return;
+    }
+
+    try {
+      const resStr = bridge.startTorrentDownload(contentKey, best.magnet);
+      const res = typeof resStr === "string" ? JSON.parse(resStr) : resStr;
+      if (res?.state === "error") {
+        setDlState({ status: "error", progress: 0, text: res.message || "Failed to start" });
+        return;
+      }
+      setDlState({ status: "downloading", progress: 0, text: "Downloading..." });
+    } catch {
+      setDlState({ status: "error", progress: 0, text: "Failed to start download" });
+    }
+  };
+
+  const isBusy = ["searching", "downloading", "encrypting"].includes(dlState.status);
+
   return (
     <div className="min-h-screen bg-background">
       <Navbar />
       <BackButton />
       <div className="relative h-[52vh] min-h-[360px] w-full overflow-hidden">
         {backdropUrl(data.backdrop_path) && (
-          <img src={backdropUrl(data.backdrop_path,"w1280")} alt={title} className="w-full h-full object-cover" />
+          <img src={backdropUrl(data.backdrop_path, "w1280")} alt={title} className="w-full h-full object-cover" />
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-background via-background/70 to-background/30" />
         <div className="absolute inset-0 bg-gradient-to-r from-background/80 to-transparent" />
@@ -188,18 +254,44 @@ export default function TitleDetail() {
               </span>
             </div>
 
-            <div className="flex flex-wrap gap-3 mb-5">
+            <div className="flex flex-wrap items-center gap-3 mb-3">
               <button
+                type="button"
                 onClick={play}
                 className="flex items-center gap-2 h-12 px-7 rounded-full bg-primary text-primary-foreground font-semibold hover:brightness-110 transition"
-              >                <Play className="w-5 h-5 fill-primary-foreground" />
+              >
+                <Play className="w-5 h-5 fill-primary-foreground" />
                 {type === "tv" ? "Play First Episode" : "Play"}
               </button>
               <WatchlistButton
                 item={{ id: data.id, media_type: type, title, poster_path: data.poster_path, backdrop_path: data.backdrop_path }}
               />
+              <button
+                type="button"
+                onClick={handleDownload}
+                disabled={isBusy}
+                className="flex items-center gap-2 h-12 px-6 rounded-full bg-white/10 text-foreground font-semibold border border-border/60 hover:bg-white/15 transition disabled:opacity-60"
+              >
+                {isBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                <span>
+                  {dlState.status === "complete"
+                    ? "Encrypted in App"
+                    : isBusy
+                      ? `${dlState.progress}%`
+                      : "Download"}
+                </span>
+              </button>
               <ShareButton title={title} />
             </div>
+
+            {dlState.text && (
+              <div className="text-xs text-muted-foreground mb-4">{dlState.text}</div>
+            )}
+
             {data.genres?.length > 0 && (
               <div className="flex flex-wrap gap-2 mb-4">
                 {data.genres.map((g) => (

@@ -1,4 +1,3 @@
-
 name: Build Android APK
 
 on:
@@ -8,7 +7,11 @@ on:
     paths:
       - "mobile/**"
       - "src/**"
+      - "public/**"
       - "tools/**"
+      - "index.html"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/build-apk.yml"
 
 permissions:
@@ -103,6 +106,7 @@ jobs:
           cp MainActivity.java "$DIR/MainActivity.java"
           cp SxWidgetProvider.java "$DIR/SxWidgetProvider.java"
           cp rights/TorrentEngine.java "$DIR/TorrentEngine.java"
+          cp rights/EncryptedMediaStore.java "$DIR/EncryptedMediaStore.java"
 
           python3 patch_android.py
 
@@ -178,6 +182,14 @@ jobs:
 
           "$BT/apksigner" verify --verbose --print-certs ../sarmaxstream.apk
 
+          cat <<EOF > ../latest.json
+          {
+            "versionCode": ${{ github.run_number }},
+            "versionName": "1.0.${{ github.run_number }}",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/download/apk-${{ github.run_number }}/sarmaxstream.apk"
+          }
+          EOF
+
           echo "APK successfully signed."
 
       - uses: actions/upload-artifact@v4
@@ -191,4 +203,6 @@ jobs:
         with:
           tag_name: apk-${{ github.run_number }}
           name: Sarmaxstream APK #${{ github.run_number }}
-          files: mobile/sarmaxstream.apk
+          files: |
+            mobile/sarmaxstream.apk
+            mobile/latest.json
