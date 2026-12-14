@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <android/log.h>
+#include <sys/types.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -91,7 +92,7 @@ Java_com_sarmaxstream_app_NativeVaultBridge_readNextFrame(
     FILE* fp = std::fopen(inPath.c_str(), "rb");
     if (!fp) return nullptr;
 
-    if (std::fseeko(fp, static_cast<off_t>(jOffset), SEEK_SET) != 0) {
+    if (fseeko(fp, static_cast<off_t>(jOffset), SEEK_SET) != 0) {
         std::fclose(fp);
         return nullptr;
     }
