@@ -9,7 +9,7 @@ import VideoPlayer from "@/components/VideoPlayer";
 import MovieRow from "@/components/MovieRow";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { tmdbDetails, tmdbSeason, backdropUrl, imageUrl } from "@/lib/tmdb";
-import { findBestTorrents } from "@/lib/torrentSearch";
+import { resolveDownloadSources, downloadDirectMp4ToNative } from "@/lib/mediaDownload";
 
 export default function TitleDetail() {
   const { type, id } = useParams();
@@ -97,11 +97,14 @@ export default function TitleDetail() {
   useEffect(() => {
     try {
       if (player.open) {
-        localStorage.setItem("sx:last-watch", JSON.stringify({ type, id: String(id), season: player.season, episode: player.episode, t: Date.now() }));
+        localStorage.setItem(
+          "sx:last-watch",
+          JSON.stringify({ type, id: String(id), season: player.season, episode: player.episode, t: Date.now() })
+        );
       } else {
         localStorage.removeItem("sx:last-watch");
       }
-    } catch { /* ignore */ }
+    } catch {}
   }, [player.open, player.season, player.episode, type, id]);
 
   useEffect(() => {
@@ -125,7 +128,7 @@ export default function TitleDetail() {
             text: info.message || `Downloading ${Number(info.progress || 0)}%`,
           });
         }
-      } catch { /* ignore */ }
+      } catch {}
     }, 2000);
 
     return () => clearInterval(timer);
@@ -148,7 +151,9 @@ export default function TitleDetail() {
       <div className="min-h-screen bg-background">
         <Navbar />
         <BackButton />
-        <div className="pt-[calc(8rem+env(safe-area-inset-top,0px))] text-center text-muted-foreground">{error || "Title not found."}</div>
+        <div className="pt-[calc(8rem+env(safe-area-inset-top,0px))] text-center text-muted-foreground">
+          {error || "Title not found."}
+        </div>
       </div>
     );
   }
@@ -162,7 +167,9 @@ export default function TitleDetail() {
     .filter((r) => r.poster_path && !seen.has(r.id) && seen.add(r.id))
     .map((r) => ({ ...r, media_type: r.media_type || type }))
     .slice(0, 24);
-  const seasons = (data.seasons || []).filter((s) => s.season_number > 0 || (s.season_number === 0 && s.episode_count > 0));
+  const seasons = (data.seasons || []).filter(
+    (s) => s.season_number > 0 || (s.season_number === 0 && s.episode_count > 0)
+  );
 
   const play = () => {
     if (type === "tv") {
@@ -175,40 +182,67 @@ export default function TitleDetail() {
 
   const handleDownload = async () => {
     const bridge = window.SxNative;
-    if (!bridge?.startTorrentDownload) {
-      setDlState({ status: "error", progress: 0, text: "Torrent engine available in Android app" });
-      return;
-    }
+    const activeSeason = type === "tv" ? player.season || season || 1 : null;
+    const activeEpisode = type === "tv" ? player.episode || episodes[0]?.episode_number || 1 : null;
 
-    const activeSeason = type === "tv" ? (player.season || season || 1) : null;
-    const activeEpisode = type === "tv" ? (player.episode || episodes[0]?.episode_number || 1) : null;
-
-    setDlState({ status: "searching", progress: 0, text: "Finding torrent..." });
-    const matches = await findBestTorrents({
-      title,
-      year,
-      mediaType: type,
-      season: activeSeason,
-      episode: activeEpisode,
-      apiBaseUrl: import.meta.env.VITE_API_URL,
-    });
-
-    const best = matches.find((m) => m.magnet);
-    if (!best) {
-      setDlState({ status: "error", progress: 0, text: "No torrent found" });
-      return;
-    }
+    setDlState({ status: "searching", progress: 0, text: "Resolving sources..." });
 
     try {
-      const resStr = bridge.startTorrentDownload(contentKey, best.magnet);
+      const resolved = await resolveDownloadSources({
+        apiBaseUrl: import.meta.env.VITE_API_URL,
+        type,
+        tmdbId: id,
+        title,
+        year,
+        season: activeSeason,
+        episode: activeEpisode,
+      });
+
+      const directMp4 = (resolved.streams || []).find(
+        (s) => typeof s.url === "string" && /\.mp4(\?|$)/i.test(s.url)
+      );
+
+      if (directMp4) {
+        if (!bridge?.beginFile) {
+          setDlState({ status: "error", progress: 0, text: "Direct download requires Android app" });
+          return;
+        }
+        setDlState({ status: "downloading", progress: 0, text: "Downloading stream..." });
+        const safeSlug = `${contentKey}_${activeSeason ? `s${activeSeason}e${activeEpisode}_` : ""}${Date.now()}.mp4`;
+        await downloadDirectMp4ToNative({
+          url: directMp4.url,
+          fileName: safeSlug,
+          onProgress: (pct) =>
+            setDlState({ status: "downloading", progress: pct, text: `Downloading ${pct}%` }),
+        });
+        setDlState({ status: "complete", progress: 100, text: "Saved in app private storage" });
+        return;
+      }
+
+      const bestMagnet = (resolved.magnets || []).find((m) => m.magnet);
+      if (!bestMagnet) {
+        setDlState({ status: "error", progress: 0, text: "No stream or torrent found" });
+        return;
+      }
+
+      if (!bridge?.startTorrentDownload) {
+        setDlState({ status: "error", progress: 0, text: "Torrent engine available in Android app" });
+        return;
+      }
+
+      const resStr = bridge.startTorrentDownload(contentKey, bestMagnet.magnet);
       const res = typeof resStr === "string" ? JSON.parse(resStr) : resStr;
       if (res?.state === "error") {
         setDlState({ status: "error", progress: 0, text: res.message || "Failed to start" });
         return;
       }
-      setDlState({ status: "downloading", progress: 0, text: "Downloading..." });
-    } catch {
-      setDlState({ status: "error", progress: 0, text: "Failed to start download" });
+      setDlState({ status: "downloading", progress: 0, text: "Downloading torrent..." });
+    } catch (err) {
+      setDlState({
+        status: "error",
+        progress: 0,
+        text: err?.message || "No stream or torrent found",
+      });
     }
   };
 
@@ -234,8 +268,10 @@ export default function TitleDetail() {
             )}
           </div>
           <div className="flex-1 pt-2">
-            <h1 className="font-display font-bold tracking-tight text-balance leading-tight mb-3"
-                style={{ fontSize: "clamp(2rem, 5vw, 3.5rem)" }}>
+            <h1
+              className="font-display font-bold tracking-tight text-balance leading-tight mb-3"
+              style={{ fontSize: "clamp(2rem, 5vw, 3.5rem)" }}
+            >
               {title}
             </h1>
             <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground mb-4">
@@ -255,9 +291,7 @@ export default function TitleDetail() {
                   <Clock className="w-4 h-4" /> {runtime}m
                 </span>
               ) : null}
-              <span className="uppercase text-xs tracking-wide">
-                {type === "tv" ? "Series" : "Movie"}
-              </span>
+              <span className="uppercase text-xs tracking-wide">{type === "tv" ? "Series" : "Movie"}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 mb-3">
@@ -270,7 +304,13 @@ export default function TitleDetail() {
                 {type === "tv" ? "Play First Episode" : "Play"}
               </button>
               <WatchlistButton
-                item={{ id: data.id, media_type: type, title, poster_path: data.poster_path, backdrop_path: data.backdrop_path }}
+                item={{
+                  id: data.id,
+                  media_type: type,
+                  title,
+                  poster_path: data.poster_path,
+                  backdrop_path: data.backdrop_path,
+                }}
               />
               <button
                 type="button"
@@ -278,11 +318,7 @@ export default function TitleDetail() {
                 disabled={isBusy}
                 className="flex items-center gap-2 h-12 px-6 rounded-full bg-white/10 text-foreground font-semibold border border-border/60 hover:bg-white/15 transition disabled:opacity-60"
               >
-                {isBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Download className="w-4 h-4" />
-                )}
+                {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                 <span>
                   {dlState.status === "complete"
                     ? "Encrypted in App"
@@ -294,9 +330,7 @@ export default function TitleDetail() {
               <ShareButton title={title} />
             </div>
 
-            {dlState.text && (
-              <div className="text-xs text-muted-foreground mb-4">{dlState.text}</div>
-            )}
+            {dlState.text && <div className="text-xs text-muted-foreground mb-4">{dlState.text}</div>}
 
             {data.genres?.length > 0 && (
               <div className="flex flex-wrap gap-2 mb-4">

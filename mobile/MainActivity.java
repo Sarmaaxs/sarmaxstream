@@ -1,13 +1,9 @@
 package com.sarmaxstream.app;
 
-import android.Manifest;
 import android.app.KeyguardManager;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
-import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
@@ -15,7 +11,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
-import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -44,19 +39,6 @@ import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.util.HashMap;
 
-/**
- * Makes the app behave like a real native app. This file is copied over the generated
- * MainActivity by .github/workflows/build-apk.yml.
- *
- *  1. POP-UP SHIELD      pop-ups / outside redirects from video players are swallowed (never reach Chrome)
- *  2. BACK BUTTON        asks the page what to do; on Home it sends the app to the background, never closes it
- *  3. COMES BACK         remembers the last page and reopens it after hours; recovers if Android killed the web view
- *  4. VIDEO              real full-screen (landscape) for video players, and the screen stays on while watching
- *  5. SHORTCUTS + WIDGET long-press the app icon, or add the home-screen widget
- *  6. REAL FILES         files can be saved to the phone's Download folder
- *  7. APP LOCK           optional fingerprint / screen-lock when the app is opened
- *  8. SHARE              the Android share sheet
- */
 public class MainActivity extends BridgeActivity {
   private static final String[] OWN_HOSTS = {
       "sarmaxs.dpdns.org",
@@ -82,14 +64,14 @@ public class MainActivity extends BridgeActivity {
   // files being written for the web page
   private static class SxFile {
     OutputStream os;
-    Uri uri;
+    File file;
     String label = "";
   }
   private final HashMap<Integer, SxFile> openFiles = new HashMap<Integer, SxFile>();
   private int nextFileId = 1;
 
   private static boolean isOwnHost(String host) {
-    if (host == null) return true; // mailto:, tel:, blob:, about:blank ... not a website
+    if (host == null) return true;
     for (String h : OWN_HOSTS) {
       if (host.equals(h) || host.endsWith("." + h)) return true;
     }
@@ -111,7 +93,6 @@ public class MainActivity extends BridgeActivity {
     } catch (Exception e) { return true; }
   }
 
-  /** Runs a piece of JavaScript in the web page. */
   static void callJs(final String js) {
     final MainActivity a = current;
     if (a == null) return;
@@ -165,7 +146,7 @@ public class MainActivity extends BridgeActivity {
     if (lockView != null) return;
     FrameLayout f = new FrameLayout(this);
     f.setBackgroundColor(Color.parseColor("#0B0B0D"));
-    f.setClickable(true); // swallow all touches
+    f.setClickable(true);
     LinearLayout box = new LinearLayout(this);
     box.setOrientation(LinearLayout.VERTICAL);
     box.setGravity(Gravity.CENTER);
@@ -200,7 +181,7 @@ public class MainActivity extends BridgeActivity {
 
   private void sxAuthenticate() {
     if (authInProgress) return;
-    if (!deviceSecure()) { sxUnlock(); return; } // no screen lock set on the phone: nothing to ask
+    if (!deviceSecure()) { sxUnlock(); return; }
     authInProgress = true;
     try {
       if (Build.VERSION.SDK_INT >= 30) {
@@ -235,7 +216,6 @@ public class MainActivity extends BridgeActivity {
 
   // ---------------------------------------------------------------- what the web page can call
 
-  /** window.SxNative in the web page. */
   private class SxNative {
     @JavascriptInterface
     public void keepScreenOn(final boolean on) {
@@ -247,13 +227,11 @@ public class MainActivity extends BridgeActivity {
       });
     }
 
-    /** Starts a torrent download from a resolved magnet URI. */
     @JavascriptInterface
     public String startTorrentDownload(String contentKey, String magnetUri) {
       return TorrentEngine.get(MainActivity.this).startTorrentDownload(contentKey, magnetUri);
     }
 
-    /** Returns native torrent progress as a JSON string for the app's download UI. */
     @JavascriptInterface
     public String torrentStatus(String contentKey) {
       return TorrentEngine.get(MainActivity.this).status(contentKey);
@@ -269,33 +247,19 @@ public class MainActivity extends BridgeActivity {
       return TorrentEngine.get(MainActivity.this).resume(contentKey);
     }
 
-    // ----- saving real files (Download folder) -----
+    // ----- private app-only vault files -----
 
     @JavascriptInterface
     public synchronized int beginFile(String name, String mime, String kind) {
       try {
         String safe = (name == null || name.isEmpty() ? "file" : name).replaceAll("[\\\\/:*?\"<>|]", "_");
+        File dir = new File(getFilesDir(), "vault_direct");
+        if (!dir.exists() && !dir.mkdirs()) return -1;
+        File outFile = new File(dir, safe);
         SxFile f = new SxFile();
-        if (Build.VERSION.SDK_INT >= 29) {
-          ContentResolver cr = getContentResolver();
-          ContentValues v = new ContentValues();
-          v.put(MediaStore.MediaColumns.DISPLAY_NAME, safe);
-          v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-          v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Sarmaxstream");
-          Uri collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
-          f.label = "Download/Sarmaxstream";
-          v.put(MediaStore.MediaColumns.IS_PENDING, 1);
-          Uri uri = cr.insert(collection, v);
-          if (uri == null) return -1;
-          f.uri = uri;
-          f.os = cr.openOutputStream(uri);
-        } else {
-          File dir = new File(getExternalFilesDir(null), "Sarmaxstream");
-          dir.mkdirs();
-          f.os = new FileOutputStream(new File(dir, safe));
-          f.label = "Android/data/" + getPackageName() + "/files/Sarmaxstream";
-        }
-        if (f.os == null) return -1;
+        f.file = outFile;
+        f.label = "private_vault";
+        f.os = new FileOutputStream(outFile);
         int id = nextFileId++;
         openFiles.put(id, f);
         return id;
@@ -316,24 +280,16 @@ public class MainActivity extends BridgeActivity {
       }
     }
 
-    /** Finishes the file. Returns the folder it was saved in, or "" if it failed. */
     @JavascriptInterface
     public synchronized String endFile(int id, boolean ok) {
       SxFile f = openFiles.remove(id);
       if (f == null) return "";
       try { f.os.close(); } catch (Exception ignored) { ok = false; }
-      try {
-        if (f.uri != null) {
-          ContentResolver cr = getContentResolver();
-          if (ok) {
-            ContentValues v = new ContentValues();
-            v.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            cr.update(f.uri, v, null, null);
-          } else {
-            cr.delete(f.uri, null, null);
-          }
-        }
-      } catch (Exception ignored) { }
+      if (!ok && f.file != null && f.file.exists()) {
+        //noinspection ResultOfMethodCallIgnored
+        f.file.delete();
+        return "";
+      }
       return ok ? f.label : "";
     }
 
@@ -341,11 +297,11 @@ public class MainActivity extends BridgeActivity {
 
     @JavascriptInterface
     public boolean setAppLock(final boolean on) {
-      if (on && !deviceSecure()) return false; // the phone has no PIN / pattern / fingerprint yet
+      if (on && !deviceSecure()) return false;
       prefs().edit().putBoolean("applock", on).apply();
       MainActivity.this.runOnUiThread(new Runnable() {
         @Override public void run() {
-          if (on) MainActivity.this.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); // blank in recent apps
+          if (on) MainActivity.this.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
           else MainActivity.this.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
       });
@@ -381,18 +337,16 @@ public class MainActivity extends BridgeActivity {
 
     final WebView webView = getBridge().getWebView();
     final WebSettings settings = webView.getSettings();
-    settings.setSupportMultipleWindows(false);               // window.open() can never create a window
-    settings.setJavaScriptCanOpenWindowsAutomatically(false); // no pop-ups without a tap
+    settings.setSupportMultipleWindows(false);
+    settings.setJavaScriptCanOpenWindowsAutomatically(false);
     settings.setMediaPlaybackRequiresUserGesture(false);
 
-    // where did the person stop last time?
     try {
       String u = prefs().getString("url", null);
       long t = prefs().getLong("t", 0);
       if (u != null && System.currentTimeMillis() - t < RESTORE_MAX_AGE && isOwnUrl(u) && !isRoot(u)) restoreUrl = u;
     } catch (Exception ignored) { }
 
-    // opened from an app-icon shortcut or the widget?
     try {
       Uri d = getIntent() != null ? getIntent().getData() : null;
       if (d != null && isOwnUrl(d.toString())) pendingIntentUrl = d.toString();
@@ -400,7 +354,6 @@ public class MainActivity extends BridgeActivity {
 
     webView.addJavascriptInterface(new SxNative(), "SxNative");
 
-    // real full-screen for video players (the default web view cannot do it)
     webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
       @Override
       public void onShowCustomView(View view, WebChromeClient.CustomViewCallback callback) { sxShowCustom(view, callback); }
@@ -416,7 +369,7 @@ public class MainActivity extends BridgeActivity {
         String scheme = u.getScheme();
         boolean isHttp = "http".equals(scheme) || "https".equals(scheme);
         if (isHttp && request.isForMainFrame() && !isOwnHost(u.getHost())) {
-          return true; // swallow: do nothing (no Chrome, no new tab)
+          return true;
         }
         return super.shouldOverrideUrlLoading(view, request);
       }
@@ -441,8 +394,6 @@ public class MainActivity extends BridgeActivity {
           view.loadUrl(target);
           return;
         }
-        // Fallback: the page itself normally restores the last screen. If it is still on the start
-        // page a moment later, open the saved page directly.
         if (restoreUrl != null && !restoreDone && url != null && isOwnUrl(url) && isRoot(url)) {
           restoreDone = true;
           final String target = restoreUrl;
@@ -458,26 +409,22 @@ public class MainActivity extends BridgeActivity {
       @Override
       @RequiresApi(api = Build.VERSION_CODES.O)
       public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-        // Android reclaimed memory and killed the web view: rebuild it instead of crashing,
-        // the last page is reopened by the code above.
         runOnUiThread(new Runnable() { @Override public void run() { recreate(); } });
         return true;
       }
     });
 
-    // Back button: ask the page what to do.
     getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
       @Override
       public void handleOnBackPressed() {
-        if (lockView != null) { moveTaskToBack(true); return; } // locked: never go "behind" the lock screen
-        if (customView != null) { sxHideCustom(); return; }      // leave full-screen video first
+        if (lockView != null) { moveTaskToBack(true); return; }
+        if (customView != null) { sxHideCustom(); return; }
         webView.evaluateJavascript("(function(){return window.__sxBack?window.__sxBack():'minimize'})()", value -> {
           if (value == null || value.contains("minimize") || value.contains("null")) moveTaskToBack(true);
         });
       }
     });
 
-    // app lock: hide recent-apps preview and ask right away when the app starts
     if (lockEnabled()) {
       getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
       sxShowLock();

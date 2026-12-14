@@ -212,7 +212,6 @@ final class TorrentEngine {
     }
 
     private File ensureStagingDir() {
-        // Strictly inside app-private internal storage (never Gallery / MediaStore / /sdcard)
         File staging = new File(appContext.getFilesDir(), "torrent_staging");
         if (!staging.exists() && !staging.mkdirs()) {
             throw new IllegalStateException("Could not create private staging folder.");
