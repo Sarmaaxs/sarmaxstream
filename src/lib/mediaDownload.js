@@ -1,3 +1,18 @@
+export function formatMegabytes(bytes = 0) {
+  const b = Math.max(0, Number(bytes) || 0);
+  const mb = b / (1024 * 1024);
+  if (mb >= 1024) {
+    return `${(mb / 1024).toFixed(2)} GB`;
+  }
+  return `${mb.toFixed(1)} MB`;
+}
+
+export function formatSpeedMb(bytesPerSec = 0) {
+  const s = Math.max(0, Number(bytesPerSec) || 0);
+  if (s <= 0) return "";
+  return `${(s / (1024 * 1024)).toFixed(1)} MB/s`;
+}
+
 export async function resolveDownloadSources({
   apiBaseUrl,
   type = "movie",
@@ -19,9 +34,42 @@ export async function resolveDownloadSources({
 
   const res = await fetch(`${base}/resolve-download?${params.toString()}`);
   if (!res.ok) {
-    throw new Error(`Resolver failed (${res.status})`);
+    throw new Error("Unable to prepare offline media");
   }
   return res.json();
+}
+
+export function getOfflineStatus(contentKey) {
+  const bridge = window.SxNative;
+  if (!bridge?.offlineStatus) return null;
+  try {
+    const raw = bridge.offlineStatus(contentKey);
+    return typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch {
+    return null;
+  }
+}
+
+export function listOfflineItems() {
+  const bridge = window.SxNative;
+  if (!bridge?.listOfflineItems) return [];
+  try {
+    const raw = bridge.listOfflineItems();
+    const list = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export function removeOfflineItem(contentKey) {
+  const bridge = window.SxNative;
+  if (!bridge?.removeOfflineItem) return false;
+  try {
+    return Boolean(bridge.removeOfflineItem(contentKey));
+  } catch {
+    return false;
+  }
 }
 
 function bytesToBase64(uint8Array) {
@@ -33,25 +81,31 @@ function bytesToBase64(uint8Array) {
   return btoa(binary);
 }
 
-export async function downloadDirectMp4ToNative({ url, fileName, onProgress }) {
+export async function downloadDirectToVault({
+  url,
+  fileName,
+  onBytesProgress,
+}) {
   const bridge = window.SxNative;
   if (!bridge?.beginFile || !bridge?.appendFile || !bridge?.endFile) {
-    throw new Error("Native file bridge unavailable");
+    throw new Error("Offline saving is available in the app");
   }
 
   const res = await fetch(url);
   if (!res.ok || !res.body) {
-    throw new Error(`Direct stream download failed (${res.status})`);
+    throw new Error("Unable to download media");
   }
 
   const total = Number(res.headers.get("content-length") || 0);
   const handleId = bridge.beginFile(fileName, "video/mp4", "video");
   if (handleId < 0) {
-    throw new Error("Could not open private file handle");
+    throw new Error("Unable to open offline storage");
   }
 
   const reader = res.body.getReader();
   let received = 0;
+  let lastTime = Date.now();
+  let lastBytes = 0;
 
   try {
     while (true) {
@@ -60,17 +114,22 @@ export async function downloadDirectMp4ToNative({ url, fileName, onProgress }) {
       received += value.length;
       const ok = bridge.appendFile(handleId, bytesToBase64(value));
       if (!ok) {
-        throw new Error("Failed writing chunk to app storage");
+        throw new Error("Failed saving offline data");
       }
-      if (total > 0 && onProgress) {
-        onProgress(Math.min(99, Math.round((received / total) * 100)));
+      const now = Date.now();
+      const dt = Math.max(0.25, (now - lastTime) / 1000);
+      const speed = (received - lastBytes) / dt;
+      if (now - lastTime >= 400) {
+        lastTime = now;
+        lastBytes = received;
       }
+      onBytesProgress?.({ downloadedBytes: received, totalBytes: total, speedBytesPerSec: speed });
     }
     const saved = bridge.endFile(handleId, true);
     if (!saved) {
-      throw new Error("Failed finalizing encrypted file");
+      throw new Error("Unable to finish offline save");
     }
-    onProgress?.(100);
+    onBytesProgress?.({ downloadedBytes: received, totalBytes: total || received, speedBytesPerSec: 0 });
     return saved;
   } catch (err) {
     try {

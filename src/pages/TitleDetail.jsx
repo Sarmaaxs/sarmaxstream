@@ -1,15 +1,22 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useParams, Link, useLocation } from "react-router-dom";
-import { Play, Star, Clock, Calendar, Download, Loader2 } from "lucide-react";
+import { Play, Star, Clock, Calendar, Download, Loader2, User } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import BackButton from "@/components/BackButton";
 import WatchlistButton from "@/components/WatchlistButton";
 import ShareButton from "@/components/ShareButton";
 import VideoPlayer from "@/components/VideoPlayer";
 import MovieRow from "@/components/MovieRow";
+import OfflineLibraryModal from "@/components/OfflineLibraryModal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { tmdbDetails, tmdbSeason, backdropUrl, imageUrl } from "@/lib/tmdb";
-import { resolveDownloadSources, downloadDirectMp4ToNative } from "@/lib/mediaDownload";
+import {
+  resolveDownloadSources,
+  downloadDirectToVault,
+  getOfflineStatus,
+  formatMegabytes,
+  formatSpeedMb,
+} from "@/lib/mediaDownload";
 
 export default function TitleDetail() {
   const { type, id } = useParams();
@@ -23,13 +30,25 @@ export default function TitleDetail() {
   const [episodes, setEpisodes] = useState([]);
   const [seasonLoading, setSeasonLoading] = useState(false);
   const [player, setPlayer] = useState({ open: false, season: null, episode: null });
-  const [dlState, setDlState] = useState({ status: "idle", progress: 0, text: "" });
+  const [offlineOpen, setOfflineOpen] = useState(false);
+  const [dlState, setDlState] = useState({
+    status: "idle",
+    downloadedBytes: 0,
+    totalBytes: 0,
+    speedBytesPerSec: 0,
+    text: "",
+  });
 
-  const contentKey = `${type || "movie"}_${id}`;
+  const activeSeason = type === "tv" ? player.season || season || 1 : null;
+  const activeEpisode = type === "tv" ? player.episode || episodes[0]?.episode_number || 1 : null;
+  const contentKey =
+    type === "tv"
+      ? `tv_${id}_s${activeSeason}e${activeEpisode}`
+      : `movie_${id}`;
 
   useEffect(() => {
     setPlayer({ open: false, season: null, episode: null });
-    setDlState({ status: "idle", progress: 0, text: "" });
+    setDlState({ status: "idle", downloadedBytes: 0, totalBytes: 0, speedBytesPerSec: 0, text: "" });
     autoplayRef.current = !!(location.state && location.state.autoplay);
     resumeRef.current = (location.state && location.state.resume) || null;
   }, [type, id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -108,28 +127,58 @@ export default function TitleDetail() {
   }, [player.open, player.season, player.episode, type, id]);
 
   useEffect(() => {
-    if (!["searching", "downloading", "encrypting"].includes(dlState.status)) return;
-    const bridge = window.SxNative;
-    if (!bridge?.torrentStatus) return;
+    const existing = getOfflineStatus(contentKey);
+    if (existing?.state === "complete") {
+      setDlState({
+        status: "complete",
+        downloadedBytes: existing.downloadedBytes || 0,
+        totalBytes: existing.totalBytes || 0,
+        speedBytesPerSec: 0,
+        text: `Saved offline (${formatMegabytes(existing.downloadedBytes || 0)})`,
+      });
+    }
+  }, [contentKey]);
 
+  useEffect(() => {
+    if (!["searching", "downloading", "protecting"].includes(dlState.status)) return;
     const timer = setInterval(() => {
-      try {
-        const raw = bridge.torrentStatus(contentKey);
-        const info = typeof raw === "string" ? JSON.parse(raw) : raw;
-        if (!info) return;
-        if (info.state === "complete") {
-          setDlState({ status: "complete", progress: 100, text: "Saved encrypted in app" });
-        } else if (info.state === "error") {
-          setDlState({ status: "error", progress: 0, text: info.message || "Download error" });
-        } else {
-          setDlState({
-            status: info.state || "downloading",
-            progress: Number(info.progress || 0),
-            text: info.message || `Downloading ${Number(info.progress || 0)}%`,
-          });
-        }
-      } catch {}
-    }, 2000);
+      const info = getOfflineStatus(contentKey);
+      if (!info) return;
+      const doneBytes = Number(info.downloadedBytes || 0);
+      const totalBytes = Number(info.totalBytes || 0);
+      const speed = Number(info.speedBytesPerSec || 0);
+      const mbPart =
+        totalBytes > 0
+          ? `${formatMegabytes(doneBytes)} / ${formatMegabytes(totalBytes)}`
+          : `${formatMegabytes(doneBytes)}`;
+      const spdPart = speed > 0 ? ` · ${formatSpeedMb(speed)}` : "";
+
+      if (info.state === "complete") {
+        setDlState({
+          status: "complete",
+          downloadedBytes: doneBytes,
+          totalBytes: totalBytes || doneBytes,
+          speedBytesPerSec: 0,
+          text: `Saved offline (${formatMegabytes(doneBytes)})`,
+        });
+      } else if (info.state === "error") {
+        setDlState({
+          status: "error",
+          downloadedBytes: doneBytes,
+          totalBytes,
+          speedBytesPerSec: 0,
+          text: info.message || "Unable to save offline",
+        });
+      } else {
+        setDlState({
+          status: info.state || "downloading",
+          downloadedBytes: doneBytes,
+          totalBytes,
+          speedBytesPerSec: speed,
+          text: `${info.message || "Saving"} · ${mbPart}${spdPart}`,
+        });
+      }
+    }, 1500);
 
     return () => clearInterval(timer);
   }, [dlState.status, contentKey]);
@@ -171,21 +220,28 @@ export default function TitleDetail() {
     (s) => s.season_number > 0 || (s.season_number === 0 && s.episode_count > 0)
   );
 
+  const displayLabel =
+    type === "tv"
+      ? `${title} S${String(activeSeason).padStart(2, "0")}E${String(activeEpisode).padStart(2, "0")}`
+      : title;
+
   const play = () => {
     if (type === "tv") {
-      const ep = episodes[0]?.episode_number || 1;
-      setPlayer({ open: true, season, episode: ep });
+      setPlayer({ open: true, season: activeSeason, episode: activeEpisode });
     } else {
       setPlayer({ open: true, season: null, episode: null });
     }
   };
 
-  const handleDownload = async () => {
+  const triggerOfflineSave = async (targetSeason = activeSeason, targetEpisode = activeEpisode, targetTitle = displayLabel, targetKey = contentKey) => {
     const bridge = window.SxNative;
-    const activeSeason = type === "tv" ? player.season || season || 1 : null;
-    const activeEpisode = type === "tv" ? player.episode || episodes[0]?.episode_number || 1 : null;
-
-    setDlState({ status: "searching", progress: 0, text: "Resolving sources..." });
+    setDlState({
+      status: "searching",
+      downloadedBytes: 0,
+      totalBytes: 0,
+      speedBytesPerSec: 0,
+      text: "Preparing offline copy...",
+    });
 
     try {
       const resolved = await resolveDownloadSources({
@@ -194,64 +250,110 @@ export default function TitleDetail() {
         tmdbId: id,
         title,
         year,
-        season: activeSeason,
-        episode: activeEpisode,
+        season: type === "tv" ? targetSeason : null,
+        episode: type === "tv" ? targetEpisode : null,
       });
 
-      const directMp4 = (resolved.streams || []).find(
+      const directStream = (resolved.streams || []).find(
         (s) => typeof s.url === "string" && /\.mp4(\?|$)/i.test(s.url)
       );
 
-      if (directMp4) {
+      if (directStream) {
         if (!bridge?.beginFile) {
-          setDlState({ status: "error", progress: 0, text: "Direct download requires Android app" });
+          setDlState((prev) => ({ ...prev, status: "error", text: "Offline saving requires the app" }));
           return;
         }
-        setDlState({ status: "downloading", progress: 0, text: "Downloading stream..." });
-        const safeSlug = `${contentKey}_${activeSeason ? `s${activeSeason}e${activeEpisode}_` : ""}${Date.now()}.mp4`;
-        await downloadDirectMp4ToNative({
-          url: directMp4.url,
-          fileName: safeSlug,
-          onProgress: (pct) =>
-            setDlState({ status: "downloading", progress: pct, text: `Downloading ${pct}%` }),
+        const safeName = `${targetKey}_${Date.now()}.mp4`;
+        await downloadDirectToVault({
+          url: directStream.url,
+          fileName: safeName,
+          onBytesProgress: ({ downloadedBytes, totalBytes, speedBytesPerSec }) => {
+            const mbStr =
+              totalBytes > 0
+                ? `${formatMegabytes(downloadedBytes)} / ${formatMegabytes(totalBytes)}`
+                : `${formatMegabytes(downloadedBytes)}`;
+            const spdStr = speedBytesPerSec > 0 ? ` · ${formatSpeedMb(speedBytesPerSec)}` : "";
+            setDlState({
+              status: "downloading",
+              downloadedBytes,
+              totalBytes,
+              speedBytesPerSec,
+              text: `Downloading · ${mbStr}${spdStr}`,
+            });
+          },
         });
-        setDlState({ status: "complete", progress: 100, text: "Saved in app private storage" });
+        const finalInfo = getOfflineStatus(targetKey);
+        const finalBytes = finalInfo?.downloadedBytes || 0;
+        setDlState({
+          status: "complete",
+          downloadedBytes: finalBytes,
+          totalBytes: finalBytes,
+          speedBytesPerSec: 0,
+          text: `Saved offline (${formatMegabytes(finalBytes)})`,
+        });
         return;
       }
 
-      const bestMagnet = (resolved.magnets || []).find((m) => m.magnet);
-      if (!bestMagnet) {
-        setDlState({ status: "error", progress: 0, text: "No stream or torrent found" });
+      const bestSource = (resolved.magnets || []).find((m) => m.magnet);
+      if (!bestSource || !bridge?.startOfflineSave) {
+        setDlState((prev) => ({ ...prev, status: "error", text: "Unavailable for offline download" }));
         return;
       }
 
-      if (!bridge?.startTorrentDownload) {
-        setDlState({ status: "error", progress: 0, text: "Torrent engine available in Android app" });
-        return;
-      }
-
-      const resStr = bridge.startTorrentDownload(contentKey, bestMagnet.magnet);
+      const resStr = bridge.startOfflineSave(targetKey, bestSource.magnet, targetTitle);
       const res = typeof resStr === "string" ? JSON.parse(resStr) : resStr;
       if (res?.state === "error") {
-        setDlState({ status: "error", progress: 0, text: res.message || "Failed to start" });
+        setDlState((prev) => ({ ...prev, status: "error", text: res.message || "Unable to save offline" }));
         return;
       }
-      setDlState({ status: "downloading", progress: 0, text: "Downloading torrent..." });
-    } catch (err) {
       setDlState({
-        status: "error",
-        progress: 0,
-        text: err?.message || "No stream or torrent found",
+        status: "downloading",
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedBytesPerSec: 0,
+        text: "Downloading · 0.0 MB",
       });
+    } catch (err) {
+      setDlState((prev) => ({
+        ...prev,
+        status: "error",
+        text: err?.message || "Unable to save offline",
+      }));
     }
   };
 
-  const isBusy = ["searching", "downloading", "encrypting"].includes(dlState.status);
+  const isBusy = ["searching", "downloading", "protecting"].includes(dlState.status);
+  const buttonLabel =
+    dlState.status === "complete"
+      ? "Offline"
+      : isBusy
+        ? formatMegabytes(dlState.downloadedBytes)
+        : "Download";
 
   return (
     <div className="min-h-screen bg-background">
       <Navbar />
       <BackButton />
+
+      {/* Offline icon left of account button */}
+      <div className="fixed top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-4 z-40 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOfflineOpen(true)}
+          aria-label="Offline downloads"
+          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 border border-border/60 flex items-center justify-center text-foreground backdrop-blur-md transition"
+        >
+          <Download className="w-4 h-4" />
+        </button>
+        <Link
+          to="/account"
+          aria-label="Account"
+          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 border border-border/60 flex items-center justify-center text-foreground backdrop-blur-md transition"
+        >
+          <User className="w-4 h-4" />
+        </Link>
+      </div>
+
       <div className="relative h-[52vh] min-h-[360px] w-full overflow-hidden">
         {backdropUrl(data.backdrop_path) && (
           <img src={backdropUrl(data.backdrop_path, "w1280")} alt={title} className="w-full h-full object-cover" />
@@ -314,18 +416,12 @@ export default function TitleDetail() {
               />
               <button
                 type="button"
-                onClick={handleDownload}
+                onClick={() => triggerOfflineSave()}
                 disabled={isBusy}
                 className="flex items-center gap-2 h-12 px-6 rounded-full bg-white/10 text-foreground font-semibold border border-border/60 hover:bg-white/15 transition disabled:opacity-60"
               >
                 {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                <span>
-                  {dlState.status === "complete"
-                    ? "Encrypted in App"
-                    : isBusy
-                      ? `${dlState.progress}%`
-                      : "Download"}
-                </span>
+                <span>{buttonLabel}</span>
               </button>
               <ShareButton title={title} />
             </div>
@@ -376,32 +472,49 @@ export default function TitleDetail() {
               ) : episodes.length === 0 ? (
                 <div className="text-muted-foreground text-sm">No episodes found for this season.</div>
               ) : (
-                episodes.map((ep) => (
-                  <button
-                    key={ep.id}
-                    onClick={() => setPlayer({ open: true, season, episode: ep.episode_number })}
-                    className="w-full text-left flex gap-4 p-3 rounded-xl bg-card hover:bg-card/70 border border-border/60 transition group"
-                  >
-                    <div className="relative shrink-0 w-40 sm:w-56 aspect-video rounded-lg overflow-hidden bg-muted">
-                      {ep.still_path ? (
-                        <img src={imageUrl(ep.still_path, "w500")} alt={ep.name} className="w-full h-full object-cover" />
-                      ) : null}
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover:opacity-100 transition">
-                        <span className="w-10 h-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center">
-                          <Play className="w-5 h-5 fill-primary-foreground" />
-                        </span>
-                      </div>
+                episodes.map((ep) => {
+                  const epKey = `tv_${id}_s${season}e${ep.episode_number}`;
+                  const epLabel = `${title} S${String(season).padStart(2, "0")}E${String(ep.episode_number).padStart(2, "0")}`;
+                  return (
+                    <div
+                      key={ep.id}
+                      className="w-full flex items-center gap-3 p-3 rounded-xl bg-card hover:bg-card/70 border border-border/60 transition group"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setPlayer({ open: true, season, episode: ep.episode_number })}
+                        className="flex-1 text-left flex gap-4 min-w-0"
+                      >
+                        <div className="relative shrink-0 w-36 sm:w-52 aspect-video rounded-lg overflow-hidden bg-muted">
+                          {ep.still_path ? (
+                            <img src={imageUrl(ep.still_path, "w500")} alt={ep.name} className="w-full h-full object-cover" />
+                          ) : null}
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover:opacity-100 transition">
+                            <span className="w-10 h-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center">
+                              <Play className="w-5 h-5 fill-primary-foreground" />
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-1">
+                            <span className="text-primary font-semibold text-sm">E{ep.episode_number}</span>
+                            <span className="font-medium line-clamp-1">{ep.name}</span>
+                          </div>
+                          {ep.air_date && <div className="text-xs text-muted-foreground mb-1">{ep.air_date}</div>}
+                          <p className="text-sm text-muted-foreground line-clamp-2">{ep.overview}</p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => triggerOfflineSave(season, ep.episode_number, epLabel, epKey)}
+                        aria-label={`Download ${epLabel}`}
+                        className="shrink-0 w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 border border-border/60 flex items-center justify-center text-foreground transition"
+                      >
+                        <Download className="w-4 h-4" />
+                      </button>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="text-primary font-semibold text-sm">E{ep.episode_number}</span>
-                        <span className="font-medium line-clamp-1">{ep.name}</span>
-                      </div>
-                      {ep.air_date && <div className="text-xs text-muted-foreground mb-1">{ep.air_date}</div>}
-                      <p className="text-sm text-muted-foreground line-clamp-2">{ep.overview}</p>
-                    </div>
-                  </button>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -432,6 +545,15 @@ export default function TitleDetail() {
 
         {similar.length > 0 && <MovieRow title="More Like This" items={similar} loading={false} />}
       </div>
+
+      <OfflineLibraryModal
+        open={offlineOpen}
+        onClose={() => setOfflineOpen(false)}
+        onPlayOffline={() => {
+          setOfflineOpen(false);
+          play();
+        }}
+      />
 
       <VideoPlayer
         open={player.open}

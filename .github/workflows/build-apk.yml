@@ -98,20 +98,36 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Native Android files
+      - name: Native Android & C++ files
         run: |
           DIR=android/app/src/main/java/com/sarmaxstream/app
-          mkdir -p "$DIR"
+          CPP_DIR=android/app/src/main/cpp
+          mkdir -p "$DIR" "$CPP_DIR"
 
           cp MainActivity.java "$DIR/MainActivity.java"
           cp SxWidgetProvider.java "$DIR/SxWidgetProvider.java"
           cp rights/TorrentEngine.java "$DIR/TorrentEngine.java"
           cp rights/EncryptedMediaStore.java "$DIR/EncryptedMediaStore.java"
+          cp rights/NativeVaultBridge.java "$DIR/NativeVaultBridge.java"
+          cp rights/cpp/CMakeLists.txt "$CPP_DIR/CMakeLists.txt"
+          cp rights/cpp/sx_vault_crypto.cpp "$CPP_DIR/sx_vault_crypto.cpp"
 
           python3 patch_android.py
 
-          grep -n "SxWidgetProvider\|FOREGROUND_SERVICE" \
-            android/app/src/main/AndroidManifest.xml
+          G=android/app/build.gradle
+          if ! grep -q "externalNativeBuild" "$G"; then
+            python3 -c '
+from pathlib import Path
+p = Path("android/app/build.gradle")
+txt = p.read_text(encoding="utf-8")
+txt = txt.replace(
+    "android {",
+    "android {\n    externalNativeBuild {\n        cmake {\n            path \"src/main/cpp/CMakeLists.txt\"\n        }\n    }",
+    1,
+)
+p.write_text(txt, encoding="utf-8")
+'
+          fi
 
       - name: Generate app icons and splash screen
         run: |

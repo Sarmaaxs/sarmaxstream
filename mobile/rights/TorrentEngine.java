@@ -2,6 +2,7 @@ package com.sarmaxstream.app;
 
 import android.content.Context;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.libtorrent4j.SessionManager;
 import org.libtorrent4j.Sha1Hash;
@@ -9,10 +10,7 @@ import org.libtorrent4j.TorrentFlags;
 import org.libtorrent4j.TorrentHandle;
 import org.libtorrent4j.TorrentStatus;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,9 +32,12 @@ final class TorrentEngine {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ScheduledExecutorService poller = Executors.newSingleThreadScheduledExecutor();
     private final Map<String, String> contentHashes = new ConcurrentHashMap<>();
+    private final Map<String, String> titles = new ConcurrentHashMap<>();
     private final Map<String, String> states = new ConcurrentHashMap<>();
     private final Map<String, String> messages = new ConcurrentHashMap<>();
-    private final Map<String, Integer> progressMap = new ConcurrentHashMap<>();
+    private final Map<String, Long> downloadedBytesMap = new ConcurrentHashMap<>();
+    private final Map<String, Long> totalBytesMap = new ConcurrentHashMap<>();
+    private final Map<String, Long> speedBytesPerSecMap = new ConcurrentHashMap<>();
     private volatile SessionManager session;
 
     static TorrentEngine get(Context context) {
@@ -52,29 +53,38 @@ final class TorrentEngine {
 
     private TorrentEngine(Context context) {
         this.appContext = context.getApplicationContext();
-        poller.scheduleAtFixedRate(this::pollDownloads, 2, 2, TimeUnit.SECONDS);
+        poller.scheduleAtFixedRate(this::pollDownloads, 1500, 1500, TimeUnit.MILLISECONDS);
     }
 
     String startAuthorized(String contentKey) {
-        return startTorrentDownload(contentKey, null);
+        return startTorrentDownload(contentKey, null, null);
     }
 
     String startTorrentDownload(String contentKey, String magnetUri) {
+        return startTorrentDownload(contentKey, magnetUri, null);
+    }
+
+    String startTorrentDownload(String contentKey, String magnetUri, String displayTitle) {
         if (contentKey == null || contentKey.isEmpty() || contentKey.length() > 180) {
-            return error("Invalid content identifier.");
+            return error("Invalid item.");
         }
         if (magnetUri == null || !magnetUri.startsWith("magnet:?xt=urn:btih:")) {
-            return error("Invalid magnet URI.");
+            return error("Unavailable for offline download.");
         }
 
         String current = states.get(contentKey);
-        if ("downloading".equals(current) || "queued".equals(current) || "encrypting".equals(current) || "complete".equals(current)) {
+        if ("downloading".equals(current) || "queued".equals(current) || "protecting".equals(current) || "complete".equals(current)) {
             return status(contentKey);
         }
 
+        if (displayTitle != null && !displayTitle.isEmpty()) {
+            titles.put(contentKey, displayTitle);
+        }
         states.put(contentKey, "queued");
-        messages.put(contentKey, "Queued");
-        progressMap.put(contentKey, 0);
+        messages.put(contentKey, "Preparing...");
+        downloadedBytesMap.put(contentKey, 0L);
+        totalBytesMap.put(contentKey, 0L);
+        speedBytesPerSecMap.put(contentKey, 0L);
 
         worker.execute(() -> {
             try {
@@ -88,10 +98,10 @@ final class TorrentEngine {
 
                 session.download(magnetUri, stagingDir, TorrentFlags.SEQUENTIAL_DOWNLOAD);
                 states.put(contentKey, "downloading");
-                messages.put(contentKey, "Downloading to private vault...");
+                messages.put(contentKey, "Downloading...");
             } catch (Exception e) {
                 states.put(contentKey, "error");
-                messages.put(contentKey, e.getMessage() != null ? e.getMessage() : "Download failed");
+                messages.put(contentKey, "Download interrupted");
             }
         });
 
@@ -104,47 +114,110 @@ final class TorrentEngine {
             String contentKey = entry.getKey();
             String hash = entry.getValue();
             String state = states.get(contentKey);
-            if ("complete".equals(state) || "encrypting".equals(state)) continue;
+            if ("complete".equals(state) || "protecting".equals(state)) continue;
 
             try {
                 TorrentHandle handle = session.find(Sha1Hash.parseHex(hash));
                 if (handle == null || !handle.isValid()) continue;
                 TorrentStatus s = handle.status();
-                int pct = Math.max(0, Math.min(100, Math.round(s.progress() * 100f)));
-                progressMap.put(contentKey, pct);
+
+                long done = Math.max(0L, s.totalWantedDone());
+                long total = Math.max(0L, s.totalWanted());
+                long rate = Math.max(0L, s.downloadRate());
+                downloadedBytesMap.put(contentKey, done);
+                totalBytesMap.put(contentKey, total);
+                speedBytesPerSecMap.put(contentKey, rate);
+                if (s.name() != null && !s.name().isEmpty() && !titles.containsKey(contentKey)) {
+                    titles.put(contentKey, s.name());
+                }
 
                 if (s.isFinished() || s.isSeeding()) {
-                    states.put(contentKey, "encrypting");
-                    messages.put(contentKey, "Encrypting in app storage...");
-                    worker.execute(() -> finalizeAndEncrypt(contentKey, handle));
+                    downloadedBytesMap.put(contentKey, total > 0 ? total : done);
+                    speedBytesPerSecMap.put(contentKey, 0L);
+                    states.put(contentKey, "protecting");
+                    messages.put(contentKey, "Securing offline file...");
+                    worker.execute(() -> finalizeAndProtect(contentKey, handle));
                 }
             } catch (Exception ignored) {
             }
         }
     }
 
-    private void finalizeAndEncrypt(String contentKey, TorrentHandle handle) {
+    private void finalizeAndProtect(String contentKey, TorrentHandle handle) {
         try {
             File stagingDir = ensureStagingDir();
             String torrentName = handle.status().name();
             File target = findLargestMediaFile(stagingDir, torrentName);
             if (target == null || !target.exists()) {
                 states.put(contentKey, "error");
-                messages.put(contentKey, "Downloaded file not found for encryption");
+                messages.put(contentKey, "Unable to save offline");
                 return;
             }
 
-            byte[] plainBytes = readAllBytes(target);
-            EncryptedMediaStore.encryptToVault(appContext, contentKey, plainBytes);
+            long size = target.length();
+            EncryptedMediaStore.encryptFileToVault(appContext, contentKey, target);
             deleteRecursive(target);
 
-            progressMap.put(contentKey, 100);
+            downloadedBytesMap.put(contentKey, size);
+            totalBytesMap.put(contentKey, size);
+            speedBytesPerSecMap.put(contentKey, 0L);
             states.put(contentKey, "complete");
-            messages.put(contentKey, "Saved encrypted in app vault");
+            messages.put(contentKey, "Available offline");
         } catch (Exception e) {
             states.put(contentKey, "error");
-            messages.put(contentKey, "Encryption failed");
+            messages.put(contentKey, "Unable to save offline");
         }
+    }
+
+    String listOfflineItems() {
+        JSONArray arr = new JSONArray();
+        try {
+            File vaultDir = new File(appContext.getFilesDir(), "vault");
+            File[] files = vaultDir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (!f.isFile() || !f.getName().endsWith(".sxenc")) continue;
+                    String key = f.getName().substring(0, f.getName().length() - 6);
+                    JSONObject item = new JSONObject();
+                    item.put("contentKey", key);
+                    item.put("title", titles.getOrDefault(key, key));
+                    item.put("state", "complete");
+                    item.put("downloadedBytes", f.length());
+                    item.put("totalBytes", f.length());
+                    item.put("speedBytesPerSec", 0L);
+                    item.put("message", "Available offline");
+                    arr.put(item);
+                }
+            }
+            for (Map.Entry<String, String> st : states.entrySet()) {
+                String key = st.getKey();
+                if ("complete".equals(st.getValue())) continue;
+                JSONObject item = new JSONObject();
+                item.put("contentKey", key);
+                item.put("title", titles.getOrDefault(key, key));
+                item.put("state", st.getValue());
+                item.put("downloadedBytes", downloadedBytesMap.getOrDefault(key, 0L));
+                item.put("totalBytes", totalBytesMap.getOrDefault(key, 0L));
+                item.put("speedBytesPerSec", speedBytesPerSecMap.getOrDefault(key, 0L));
+                item.put("message", messages.getOrDefault(key, ""));
+                arr.put(item);
+            }
+        } catch (Exception ignored) {
+        }
+        return arr.toString();
+    }
+
+    boolean removeOfflineItem(String contentKey) {
+        if (contentKey == null || contentKey.isEmpty()) return false;
+        states.remove(contentKey);
+        messages.remove(contentKey);
+        downloadedBytesMap.remove(contentKey);
+        totalBytesMap.remove(contentKey);
+        speedBytesPerSecMap.remove(contentKey);
+        contentHashes.remove(contentKey);
+        File f = EncryptedMediaStore.getVaultFile(appContext, contentKey);
+        //noinspection ResultOfMethodCallIgnored
+        return !f.exists() || f.delete();
     }
 
     private File findLargestMediaFile(File root, String preferredName) {
@@ -179,18 +252,6 @@ final class TorrentEngine {
         return best;
     }
 
-    private static byte[] readAllBytes(File file) throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[65536];
-        try (InputStream in = new FileInputStream(file)) {
-            int r;
-            while ((r = in.read(buf)) != -1) {
-                out.write(buf, 0, r);
-            }
-        }
-        return out.toByteArray();
-    }
-
     private static void deleteRecursive(File f) {
         if (f == null || !f.exists()) return;
         if (f.isDirectory()) {
@@ -212,9 +273,9 @@ final class TorrentEngine {
     }
 
     private File ensureStagingDir() {
-        File staging = new File(appContext.getFilesDir(), "torrent_staging");
+        File staging = new File(appContext.getFilesDir(), "media_staging");
         if (!staging.exists() && !staging.mkdirs()) {
-            throw new IllegalStateException("Could not create private staging folder.");
+            throw new IllegalStateException("Could not create private folder.");
         }
         return staging;
     }
@@ -222,30 +283,30 @@ final class TorrentEngine {
     String status(String contentKey) {
         JSONObject result = new JSONObject();
         try {
-            String state = states.getOrDefault(contentKey, "not-started");
-            result.put("contentKey", contentKey);
-            result.put("state", state);
-            result.put("message", messages.getOrDefault(contentKey, ""));
-            result.put("progress", progressMap.getOrDefault(contentKey, 0));
+            String state = states.getOrDefault(contentKey, "idle");
+            long done = downloadedBytesMap.getOrDefault(contentKey, 0L);
+            long total = totalBytesMap.getOrDefault(contentKey, 0L);
+            long speed = speedBytesPerSecMap.getOrDefault(contentKey, 0L);
 
-            String hash = contentHashes.get(contentKey);
-            if (hash != null && session != null && !"complete".equals(state) && !"encrypting".equals(state)) {
-                TorrentHandle handle = session.find(Sha1Hash.parseHex(hash));
-                if (handle != null && handle.isValid()) {
-                    TorrentStatus s = handle.status();
-                    int pct = Math.max(0, Math.min(100, Math.round(s.progress() * 100f)));
-                    progressMap.put(contentKey, pct);
-                    result.put("progress", pct);
-                    result.put("downloadRate", s.downloadRate());
-                    result.put("downloadedBytes", s.totalWantedDone());
-                    result.put("totalBytes", s.totalWanted());
-                    result.put("peers", s.numPeers());
-                    result.put("name", s.name() == null ? "" : s.name());
-                }
+            if (EncryptedMediaStore.existsInVault(appContext, contentKey)) {
+                long vSize = EncryptedMediaStore.getVaultFile(appContext, contentKey).length();
+                state = "complete";
+                done = vSize;
+                total = vSize;
+                speed = 0L;
             }
+
+            result.put("contentKey", contentKey);
+            result.put("title", titles.getOrDefault(contentKey, contentKey));
+            result.put("state", state);
+            result.put("message", messages.getOrDefault(contentKey, "complete".equals(state) ? "Available offline" : ""));
+            result.put("downloadedBytes", done);
+            result.put("totalBytes", total);
+            result.put("speedBytesPerSec", speed);
         } catch (Exception e) {
             try {
                 result.put("state", "error");
+                result.put("message", "Unable to check status");
             } catch (Exception ignored) {
             }
         }
@@ -272,6 +333,7 @@ final class TorrentEngine {
                 handle.pause();
             }
             states.put(contentKey, resume ? "downloading" : "paused");
+            messages.put(contentKey, resume ? "Downloading..." : "Paused");
             return true;
         } catch (Exception e) {
             return false;

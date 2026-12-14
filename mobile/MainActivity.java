@@ -56,12 +56,10 @@ public class MainActivity extends BridgeActivity {
   private String restoreUrl = null;
   private boolean restoreDone = false;
 
-  // app lock
   private View lockView = null;
   private boolean authInProgress = false;
   private long pausedAt = 0;
 
-  // files being written for the web page
   private static class SxFile {
     OutputStream os;
     File file;
@@ -105,8 +103,6 @@ public class MainActivity extends BridgeActivity {
 
   private SharedPreferences prefs() { return getSharedPreferences("sx_state", MODE_PRIVATE); }
 
-  // ---------------------------------------------------------------- full-screen video
-
   private void sxShowCustom(View view, WebChromeClient.CustomViewCallback cb) {
     if (customView != null) { cb.onCustomViewHidden(); return; }
     customView = view;
@@ -130,8 +126,6 @@ public class MainActivity extends BridgeActivity {
       customCallback = null;
     }
   }
-
-  // ---------------------------------------------------------------- app lock
 
   private boolean lockEnabled() { return prefs().getBoolean("applock", false); }
 
@@ -214,8 +208,6 @@ public class MainActivity extends BridgeActivity {
     super.onActivityResult(requestCode, resultCode, data);
   }
 
-  // ---------------------------------------------------------------- what the web page can call
-
   private class SxNative {
     @JavascriptInterface
     public void keepScreenOn(final boolean on) {
@@ -228,26 +220,34 @@ public class MainActivity extends BridgeActivity {
     }
 
     @JavascriptInterface
-    public String startTorrentDownload(String contentKey, String magnetUri) {
-      return TorrentEngine.get(MainActivity.this).startTorrentDownload(contentKey, magnetUri);
+    public String startOfflineSave(String contentKey, String sourceUri, String title) {
+      return TorrentEngine.get(MainActivity.this).startTorrentDownload(contentKey, sourceUri, title);
     }
 
     @JavascriptInterface
-    public String torrentStatus(String contentKey) {
+    public String offlineStatus(String contentKey) {
       return TorrentEngine.get(MainActivity.this).status(contentKey);
     }
 
     @JavascriptInterface
-    public boolean pauseTorrent(String contentKey) {
+    public String listOfflineItems() {
+      return TorrentEngine.get(MainActivity.this).listOfflineItems();
+    }
+
+    @JavascriptInterface
+    public boolean removeOfflineItem(String contentKey) {
+      return TorrentEngine.get(MainActivity.this).removeOfflineItem(contentKey);
+    }
+
+    @JavascriptInterface
+    public boolean pauseOfflineSave(String contentKey) {
       return TorrentEngine.get(MainActivity.this).pause(contentKey);
     }
 
     @JavascriptInterface
-    public boolean resumeTorrent(String contentKey) {
+    public boolean resumeOfflineSave(String contentKey) {
       return TorrentEngine.get(MainActivity.this).resume(contentKey);
     }
-
-    // ----- private app-only vault files -----
 
     @JavascriptInterface
     public synchronized int beginFile(String name, String mime, String kind) {
@@ -258,7 +258,7 @@ public class MainActivity extends BridgeActivity {
         File outFile = new File(dir, safe);
         SxFile f = new SxFile();
         f.file = outFile;
-        f.label = "private_vault";
+        f.label = "offline";
         f.os = new FileOutputStream(outFile);
         int id = nextFileId++;
         openFiles.put(id, f);
@@ -293,8 +293,6 @@ public class MainActivity extends BridgeActivity {
       return ok ? f.label : "";
     }
 
-    // ----- app lock -----
-
     @JavascriptInterface
     public boolean setAppLock(final boolean on) {
       if (on && !deviceSecure()) return false;
@@ -311,8 +309,6 @@ public class MainActivity extends BridgeActivity {
     @JavascriptInterface
     public boolean isAppLockEnabled() { return lockEnabled(); }
 
-    // ----- share sheet -----
-
     @JavascriptInterface
     public void share(final String text) {
       MainActivity.this.runOnUiThread(new Runnable() {
@@ -327,8 +323,6 @@ public class MainActivity extends BridgeActivity {
       });
     }
   }
-
-  // ---------------------------------------------------------------- lifecycle
 
   @Override
   public void onCreate(Bundle savedInstanceState) {

@@ -7,10 +7,8 @@ import android.security.keystore.KeyProperties;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.security.KeyStore;
 import java.util.Arrays;
 
@@ -25,6 +23,7 @@ final class EncryptedMediaStore {
   private static final String TRANSFORMATION = "AES/GCM/NoPadding";
   private static final int GCM_IV_LENGTH = 12;
   private static final int GCM_TAG_BITS = 128;
+  private static final int CHUNK_SIZE = 512 * 1024; // 512 KB chunks
 
   private EncryptedMediaStore() {
   }
@@ -64,56 +63,70 @@ final class EncryptedMediaStore {
 
   static boolean existsInVault(Context context, String fileId) {
     File f = getVaultFile(context, fileId);
-    return f.exists() && f.length() > GCM_IV_LENGTH;
+    return f.exists() && f.length() > (4 + GCM_IV_LENGTH);
   }
 
-  static void encryptToVault(Context context, String fileId, byte[] plainBytes) throws Exception {
+  static void encryptFileToVault(Context context, String fileId, File plainFile) throws Exception {
+    if (plainFile == null || !plainFile.exists()) {
+      throw new IOException("Source media missing");
+    }
+
     SecretKey key = getOrCreateKey();
-    Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-    cipher.init(Cipher.ENCRYPT_MODE, key);
-
-    byte[] iv = cipher.getIV();
-    byte[] cipherBytes = cipher.doFinal(plainBytes);
-
     File outFile = getVaultFile(context, fileId);
-    try (OutputStream out = new FileOutputStream(outFile)) {
-      out.write(iv);
-      out.write(cipherBytes);
-      out.flush();
+    if (outFile.exists()) {
+      //noinspection ResultOfMethodCallIgnored
+      outFile.delete();
+    }
+
+    byte[] buf = new byte[CHUNK_SIZE];
+    try (InputStream in = new FileInputStream(plainFile)) {
+      int read;
+      while ((read = in.read(buf)) != -1) {
+        byte[] chunk = (read == buf.length) ? buf : Arrays.copyOf(buf, read);
+        Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        byte[] iv = cipher.getIV();
+        byte[] cipherBytes = cipher.doFinal(chunk);
+
+        boolean ok = NativeVaultBridge.appendEncryptedFrame(
+            outFile.getAbsolutePath(), iv, cipherBytes);
+        if (!ok) {
+          throw new IOException("Native vault write failed");
+        }
+      }
     }
   }
 
   static byte[] decryptFromVault(Context context, String fileId) throws Exception {
     File inFile = getVaultFile(context, fileId);
     if (!inFile.exists()) {
-      throw new IOException("Encrypted file not found");
+      throw new IOException("Offline file not found");
     }
-
-    byte[] allBytes = readAllBytes(inFile);
-    if (allBytes.length <= GCM_IV_LENGTH) {
-      throw new IOException("Corrupt encrypted file");
-    }
-
-    byte[] iv = Arrays.copyOfRange(allBytes, 0, GCM_IV_LENGTH);
-    byte[] cipherBytes = Arrays.copyOfRange(allBytes, GCM_IV_LENGTH, allBytes.length);
 
     SecretKey key = getOrCreateKey();
-    Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-    GCMParameterSpec spec = new GCMParameterSpec(GCM_TAG_BITS, iv);
-    cipher.init(Cipher.DECRYPT_MODE, key, spec);
+    ByteArrayOutputStream plainOut = new ByteArrayOutputStream();
+    long offset = 0;
+    long[] nextOffset = new long[1];
 
-    return cipher.doFinal(cipherBytes);
-  }
-
-  private static byte[] readAllBytes(File file) throws IOException {
-    ByteArrayOutputStream out = new ByteArrayOutputStream();
-    byte[] buf = new byte[65536];
-    try (InputStream in = new FileInputStream(file)) {
-      int read;
-      while ((read = in.read(buf)) != -1) {
-        out.write(buf, 0, read);
+    while (true) {
+      byte[] frame = NativeVaultBridge.readNextFrame(
+          inFile.getAbsolutePath(), offset, nextOffset);
+      if (frame == null) break;
+      if (frame.length <= GCM_IV_LENGTH) {
+        throw new IOException("Corrupt vault frame");
       }
+
+      byte[] iv = Arrays.copyOfRange(frame, 0, GCM_IV_LENGTH);
+      byte[] cipherBytes = Arrays.copyOfRange(frame, GCM_IV_LENGTH, frame.length);
+
+      Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+      GCMParameterSpec spec = new GCMParameterSpec(GCM_TAG_BITS, iv);
+      cipher.init(Cipher.DECRYPT_MODE, key, spec);
+      plainOut.write(cipher.doFinal(cipherBytes));
+
+      offset = nextOffset[0];
     }
-    return out.toByteArray();
+
+    return plainOut.toByteArray();
   }
 }
