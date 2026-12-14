@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -23,6 +24,7 @@ jobs:
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+
     steps:
       - uses: actions/checkout@v4
 
@@ -58,8 +60,18 @@ jobs:
             echo "::error::Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY as GitHub Actions secrets before building the bundled APK."
             exit 1
           fi
+
+          # Normalize the API base URL for the Android bundle.
+          # The app itself appends /tmdb to this value.
+          VITE_API_URL="${VITE_API_URL%/}"
+          case "$VITE_API_URL" in
+            */tmdb) VITE_API_URL="${VITE_API_URL%/tmdb}" ;;
+          esac
+          export VITE_API_URL
+
           npm ci --no-audit --no-fund
           npm run build
+
           rm -rf mobile/www
           mkdir -p mobile/www
           cp -a dist/. mobile/www/
@@ -99,15 +111,26 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
+
           if [ -n "$KEYSTORE_BASE64" ]; then
             ./gradlew assembleRelease --no-daemon
+
             BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-            "$BT/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+
+            "$BT/zipalign" -p -f 4 \
+              app/build/outputs/apk/release/app-release-unsigned.apk \
+              "$RUNNER_TEMP/aligned.apk"
+
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+
             KS_PASS="$KEYSTORE_PASSWORD" "$BT/apksigner" sign \
-              --ks "$RUNNER_TEMP/release.keystore" --ks-pass env:KS_PASS \
-              --ks-key-alias "$KEY_ALIAS" --key-pass env:KS_PASS \
-              --out ../sarmaxstream.apk "$RUNNER_TEMP/aligned.apk"
+              --ks "$RUNNER_TEMP/release.keystore" \
+              --ks-pass env:KS_PASS \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass env:KS_PASS \
+              --out ../sarmaxstream.apk \
+              "$RUNNER_TEMP/aligned.apk"
+
             "$BT/apksigner" verify ../sarmaxstream.apk
             rm -f "$RUNNER_TEMP/release.keystore"
           else
