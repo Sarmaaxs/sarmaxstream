@@ -113,6 +113,30 @@ jobs:
           cp rights/cpp/sx_vault_crypto.cpp "$CPP_DIR/sx_vault_crypto.cpp"
 
           python3 patch_android.py
+
+          cat <<'PYEOF' > patch_native_build.py
+from pathlib import Path
+
+def main() -> None:
+    gradle_path = Path("android/app/build.gradle")
+    if not gradle_path.exists():
+        return
+    text = gradle_path.read_text(encoding="utf-8")
+    if "externalNativeBuild" not in text and "android {" in text:
+        cmake_block = (
+            "android {\n"
+            "    externalNativeBuild {\n"
+            "        cmake {\n"
+            '            path "src/main/cpp/CMakeLists.txt"\n'
+            "        }\n"
+            "    }\n"
+        )
+        text = text.replace("android {", cmake_block, 1)
+        gradle_path.write_text(text, encoding="utf-8")
+
+if __name__ == "__main__":
+    main()
+PYEOF
           python3 patch_native_build.py
 
       - name: Generate app icons and splash screen
