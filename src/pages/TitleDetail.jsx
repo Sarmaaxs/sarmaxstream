@@ -180,10 +180,16 @@ export default function TitleDetail() {
       return;
     }
 
+    const activeSeason = type === "tv" ? (player.season || season || 1) : null;
+    const activeEpisode = type === "tv" ? (player.episode || episodes[0]?.episode_number || 1) : null;
+
     setDlState({ status: "searching", progress: 0, text: "Finding torrent..." });
     const matches = await findBestTorrents({
       title,
       year,
+      mediaType: type,
+      season: activeSeason,
+      episode: activeEpisode,
       apiBaseUrl: import.meta.env.VITE_API_URL,
     });
 
