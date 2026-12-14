@@ -76,6 +76,3 @@ By downloading or using this project, you agree to these terms. If you do not ag
 
 </div>
 
-## Android authorized torrent downloads
-
-The Android build has a native BitTorrent download path gated by a signed rights catalog. See [`docs/TORRENT_DOWNLOAD_AUTHORIZATION.md`](docs/TORRENT_DOWNLOAD_AUTHORIZATION.md) for the architecture, authorization checks, signing process, build requirements and limitations. The default catalog is intentionally empty and therefore authorizes no downloads. Torrent search/indexer discovery is not included.
