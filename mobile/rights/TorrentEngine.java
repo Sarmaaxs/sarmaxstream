@@ -310,9 +310,6 @@ final class TorrentEngine {
         SessionManager manager = new SessionManager();
         manager.start();
         manager.startDht();
-        manager.startLsd();
-        manager.startUpnp();
-        manager.startNatpmp();
         session = manager;
     }
 
