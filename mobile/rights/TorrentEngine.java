@@ -1,6 +1,7 @@
 package com.sarmaxstream.app;
 
 import android.content.Context;
+import android.os.PowerManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -29,7 +30,7 @@ final class TorrentEngine {
     private static volatile TorrentEngine instance;
 
     private final Context appContext;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService worker = Executors.newCachedThreadPool();
     private final ScheduledExecutorService poller = Executors.newSingleThreadScheduledExecutor();
     private final Map<String, String> contentHashes = new ConcurrentHashMap<>();
     private final Map<String, String> titles = new ConcurrentHashMap<>();
@@ -39,6 +40,7 @@ final class TorrentEngine {
     private final Map<String, Long> totalBytesMap = new ConcurrentHashMap<>();
     private final Map<String, Long> speedBytesPerSecMap = new ConcurrentHashMap<>();
     private volatile SessionManager session;
+    private PowerManager.WakeLock wakeLock;
 
     static TorrentEngine get(Context context) {
         if (instance == null) {
@@ -53,7 +55,27 @@ final class TorrentEngine {
 
     private TorrentEngine(Context context) {
         this.appContext = context.getApplicationContext();
-        poller.scheduleAtFixedRate(this::pollDownloads, 1500, 1500, TimeUnit.MILLISECONDS);
+        poller.scheduleAtFixedRate(this::pollDownloads, 1000, 1000, TimeUnit.MILLISECONDS);
+    }
+
+    private synchronized void updateWakeLock(boolean hasActive) {
+        try {
+            if (hasActive) {
+                if (wakeLock == null) {
+                    PowerManager pm = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
+                    if (pm != null) {
+                        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sarmaxstream:offline_dl");
+                        wakeLock.setReferenceCounted(false);
+                    }
+                }
+                if (wakeLock != null && !wakeLock.isHeld()) {
+                    wakeLock.acquire(2L * 60L * 60L * 1000L);
+                }
+            } else if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     String startAuthorized(String contentKey) {
@@ -69,7 +91,7 @@ final class TorrentEngine {
             return error("Invalid item.");
         }
         if (magnetUri == null || !magnetUri.startsWith("magnet:?xt=urn:btih:")) {
-            return error("Unavailable for offline download.");
+            return error("Unavailable for download.");
         }
 
         String current = states.get(contentKey);
@@ -81,10 +103,11 @@ final class TorrentEngine {
             titles.put(contentKey, displayTitle);
         }
         states.put(contentKey, "queued");
-        messages.put(contentKey, "Preparing...");
+        messages.put(contentKey, "Starting...");
         downloadedBytesMap.put(contentKey, 0L);
         totalBytesMap.put(contentKey, 0L);
         speedBytesPerSecMap.put(contentKey, 0L);
+        updateWakeLock(true);
 
         worker.execute(() -> {
             try {
@@ -98,14 +121,26 @@ final class TorrentEngine {
 
                 session.download(magnetUri, stagingDir, TorrentFlags.SEQUENTIAL_DOWNLOAD);
                 states.put(contentKey, "downloading");
-                messages.put(contentKey, "Downloading...");
+                messages.put(contentKey, "Downloading");
             } catch (Exception e) {
                 states.put(contentKey, "error");
                 messages.put(contentKey, "Download interrupted");
+                refreshWakeLockState();
             }
         });
 
         return status(contentKey);
+    }
+
+    private void refreshWakeLockState() {
+        boolean anyActive = false;
+        for (String st : states.values()) {
+            if ("downloading".equals(st) || "queued".equals(st) || "protecting".equals(st)) {
+                anyActive = true;
+                break;
+            }
+        }
+        updateWakeLock(anyActive);
     }
 
     private void pollDownloads() {
@@ -135,12 +170,13 @@ final class TorrentEngine {
                     downloadedBytesMap.put(contentKey, total > 0 ? total : done);
                     speedBytesPerSecMap.put(contentKey, 0L);
                     states.put(contentKey, "protecting");
-                    messages.put(contentKey, "Securing offline file...");
+                    messages.put(contentKey, "Saving offline...");
                     worker.execute(() -> finalizeAndProtect(contentKey, handle));
                 }
             } catch (Exception ignored) {
             }
         }
+        refreshWakeLockState();
     }
 
     private void finalizeAndProtect(String contentKey, TorrentHandle handle) {
@@ -150,7 +186,8 @@ final class TorrentEngine {
             File target = findLargestMediaFile(stagingDir, torrentName);
             if (target == null || !target.exists()) {
                 states.put(contentKey, "error");
-                messages.put(contentKey, "Unable to save offline");
+                messages.put(contentKey, "Unable to save");
+                refreshWakeLockState();
                 return;
             }
 
@@ -162,10 +199,12 @@ final class TorrentEngine {
             totalBytesMap.put(contentKey, size);
             speedBytesPerSecMap.put(contentKey, 0L);
             states.put(contentKey, "complete");
-            messages.put(contentKey, "Available offline");
+            messages.put(contentKey, "Downloaded");
         } catch (Exception e) {
             states.put(contentKey, "error");
-            messages.put(contentKey, "Unable to save offline");
+            messages.put(contentKey, "Unable to save");
+        } finally {
+            refreshWakeLockState();
         }
     }
 
@@ -185,7 +224,7 @@ final class TorrentEngine {
                     item.put("downloadedBytes", f.length());
                     item.put("totalBytes", f.length());
                     item.put("speedBytesPerSec", 0L);
-                    item.put("message", "Available offline");
+                    item.put("message", "Downloaded");
                     arr.put(item);
                 }
             }
@@ -217,7 +256,9 @@ final class TorrentEngine {
         contentHashes.remove(contentKey);
         File f = EncryptedMediaStore.getVaultFile(appContext, contentKey);
         //noinspection ResultOfMethodCallIgnored
-        return !f.exists() || f.delete();
+        boolean deleted = !f.exists() || f.delete();
+        refreshWakeLockState();
+        return deleted;
     }
 
     private File findLargestMediaFile(File root, String preferredName) {
@@ -269,13 +310,16 @@ final class TorrentEngine {
         SessionManager manager = new SessionManager();
         manager.start();
         manager.startDht();
+        manager.startLsd();
+        manager.startUpnp();
+        manager.startNatpmp();
         session = manager;
     }
 
     private File ensureStagingDir() {
         File staging = new File(appContext.getFilesDir(), "media_staging");
         if (!staging.exists() && !staging.mkdirs()) {
-            throw new IllegalStateException("Could not create private folder.");
+            throw new IllegalStateException("Could not create folder.");
         }
         return staging;
     }
@@ -299,7 +343,7 @@ final class TorrentEngine {
             result.put("contentKey", contentKey);
             result.put("title", titles.getOrDefault(contentKey, contentKey));
             result.put("state", state);
-            result.put("message", messages.getOrDefault(contentKey, "complete".equals(state) ? "Available offline" : ""));
+            result.put("message", messages.getOrDefault(contentKey, "complete".equals(state) ? "Downloaded" : ""));
             result.put("downloadedBytes", done);
             result.put("totalBytes", total);
             result.put("speedBytesPerSec", speed);
@@ -329,11 +373,13 @@ final class TorrentEngine {
             if (handle == null || !handle.isValid()) return false;
             if (resume) {
                 handle.resume();
+                updateWakeLock(true);
             } else {
                 handle.pause();
+                refreshWakeLockState();
             }
             states.put(contentKey, resume ? "downloading" : "paused");
-            messages.put(contentKey, resume ? "Downloading..." : "Paused");
+            messages.put(contentKey, resume ? "Downloading" : "Paused");
             return true;
         } catch (Exception e) {
             return false;

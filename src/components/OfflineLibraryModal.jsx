@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Download, Play, Pause, Trash2, X, Send, Tv, Film } from "lucide-react";
+import { Download, Play, Pause, Trash2, X, Send, Tv, Film, Gauge } from "lucide-react";
 import {
   listOfflineItems,
   removeOfflineItem,
@@ -25,15 +25,15 @@ export function TelegramAppPromptModal({ open, onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fadeIn"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-3xl bg-[#111315] border border-emerald-500/30 p-6 text-white shadow-[0_24px_80px_rgba(16,185,129,0.22)] transform transition-all duration-300 scale-100"
+        className="w-full max-w-sm rounded-3xl bg-[#111315] border border-emerald-500/30 p-6 text-white shadow-[0_24px_80px_rgba(16,185,129,0.25)] transition-all duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 animate-pulse">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 animate-bounce">
             <Send className="w-6 h-6" />
           </div>
           <button
@@ -46,10 +46,10 @@ export function TelegramAppPromptModal({ open, onClose }) {
           </button>
         </div>
 
-        <h3 className="mt-4 text-xl font-bold tracking-tight">Get the Sarmaxstream App</h3>
+        <h3 className="mt-4 text-xl font-bold tracking-tight">Download the Sarmaxstream App</h3>
         <p className="mt-2 text-sm text-zinc-300 leading-relaxed">
-          Offline saving works inside the Android app. Download the app from Telegram{" "}
-          <span className="font-semibold text-emerald-400">@sarmaxstreamcommunity</span> to save movies and episodes and watch offline.
+          Get the app from Telegram{" "}
+          <span className="font-semibold text-emerald-400">@sarmaxstreamcommunity</span> to download movies and shows and watch offline.
         </p>
 
         <div className="mt-5 flex flex-col gap-2.5">
@@ -60,15 +60,76 @@ export function TelegramAppPromptModal({ open, onClose }) {
             className="w-full h-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.98]"
           >
             <Send className="w-4 h-4" />
-            <span>Open sarmaxstreamcommunity on Telegram</span>
+            <span>Open sarmaxstreamcommunity</span>
           </a>
           <button
             type="button"
             onClick={onClose}
             className="w-full h-10 rounded-full bg-white/5 hover:bg-white/10 text-zinc-300 text-xs font-medium transition"
           >
-            Got it
+            Close
           </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function QualityPickerModal({ open, title, options = [], loading = false, onSelect, onClose }) {
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-[#131619] border border-white/10 p-5 text-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between pb-3 border-b border-white/10">
+          <div className="flex items-center gap-2 min-w-0">
+            <Gauge className="w-5 h-5 text-emerald-400 shrink-0" />
+            <h3 className="font-bold text-base truncate">Choose Quality · {title}</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close quality picker"
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 max-h-[60vh] overflow-y-auto space-y-2.5">
+          {loading ? (
+            <div className="py-8 text-center text-sm text-zinc-400">Finding best sizes...</div>
+          ) : options.length === 0 ? (
+            <div className="py-8 text-center text-sm text-zinc-400">No download options available for this title right now.</div>
+          ) : (
+            options.map((opt, idx) => (
+              <button
+                key={`${opt.hash || opt.url || idx}`}
+                type="button"
+                onClick={() => onSelect?.(opt)}
+                className="w-full text-left p-3.5 rounded-xl bg-white/5 hover:bg-emerald-500/15 border border-white/10 hover:border-emerald-400/40 transition flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-xs font-bold">
+                      {opt.quality || "HD"}
+                    </span>
+                    <span className="text-sm font-semibold text-white">
+                      {opt.sizeBytes > 0 ? formatMegabytes(opt.sizeBytes) : "Size varies"}
+                    </span>
+                  </div>
+                  <div className="text-xs text-zinc-400 truncate mt-1">{opt.title}</div>
+                </div>
+                <Download className="w-4 h-4 text-emerald-400 shrink-0" />
+              </button>
+            ))
+          )}
         </div>
       </div>
     </div>
@@ -83,7 +144,7 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
     if (!open) return;
     const refresh = () => setItems(listOfflineItems());
     refresh();
-    const timer = setInterval(refresh, 1200);
+    const timer = setInterval(refresh, 1000);
     return () => clearInterval(timer);
   }, [open]);
 
@@ -106,9 +167,10 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
       const tvMatch = key.match(/^tv_(\d+)_s\d+e\d+/i);
       if (tvMatch) {
         const showId = tvMatch[1];
-        const baseTitle = String(item.title || "Series")
-          .replace(/\s*S\d{1,2}E\d{1,2}.*$/i, "")
-          .trim() || "Series";
+        const baseTitle =
+          String(item.title || "Series")
+            .replace(/\s*S\d{1,2}E\d{1,2}.*$/i, "")
+            .trim() || "Series";
         const current = showMap.get(showId) || {
           id: showId,
           title: baseTitle,
@@ -156,11 +218,7 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-7 max-w-4xl w-full mx-auto">
         {activeList.length > 0 && (
           <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-white">
-                Downloading ({activeList.length})
-              </h2>
-            </div>
+            <h2 className="text-base font-bold text-white">Downloading ({activeList.length})</h2>
 
             <div className="space-y-3">
               {activeList.map((item) => {
@@ -194,7 +252,7 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
                             else pauseOfflineItem(item.contentKey);
                             setItems(listOfflineItems());
                           }}
-                          aria-label={isPaused ? "Resume download" : "Pause download"}
+                          aria-label={isPaused ? "Resume" : "Pause"}
                           className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-emerald-400 transition"
                         >
                           {isPaused ? <Play className="w-4 h-4 fill-emerald-400" /> : <Pause className="w-4 h-4" />}
@@ -205,7 +263,7 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
                             removeOfflineItem(item.contentKey);
                             setItems(listOfflineItems());
                           }}
-                          aria-label="Remove download"
+                          aria-label="Remove"
                           className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-zinc-400 hover:text-white transition"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -237,9 +295,7 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
         )}
 
         <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-white">Downloaded</h2>
-          </div>
+          <h2 className="text-base font-bold text-white">Downloaded</h2>
 
           <div className="flex items-center gap-2">
             {[
@@ -267,7 +323,7 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
 
           {completedList.length === 0 && activeList.length === 0 ? (
             <div className="py-14 text-center text-sm text-zinc-400 rounded-2xl bg-[#14171a] border border-white/10">
-              No offline downloads yet. Tap Download on any movie or episode to watch offline.
+              No downloads yet. Tap Download on any movie or episode to watch offline.
             </div>
           ) : (
             <div className="space-y-3">
@@ -310,7 +366,7 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
                             }
                             setItems(listOfflineItems());
                           }}
-                          aria-label="Delete series downloads"
+                          aria-label="Delete series"
                           className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-zinc-400 hover:text-white transition"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -356,7 +412,7 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
                             removeOfflineItem(item.contentKey);
                             setItems(listOfflineItems());
                           }}
-                          aria-label="Delete movie download"
+                          aria-label="Delete movie"
                           className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-zinc-400 hover:text-white transition"
                         >
                           <Trash2 className="w-4 h-4" />

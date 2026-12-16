@@ -39,7 +39,7 @@ export async function resolveDownloadSources({
 
   const res = await fetch(`${base}/resolve-download?${params.toString()}`);
   if (!res.ok) {
-    throw new Error("Unable to prepare offline download");
+    throw new Error("Unable to load download options");
   }
   return res.json();
 }
@@ -113,18 +113,18 @@ export async function downloadDirectToVault({
 }) {
   const bridge = window.SxNative;
   if (!bridge?.beginFile || !bridge?.appendFile || !bridge?.endFile) {
-    throw new Error("Download the app from Telegram @sarmaxstreamcommunity for offline saving");
+    throw new Error("Download the app from Telegram @sarmaxstreamcommunity");
   }
 
   const res = await fetch(url);
   if (!res.ok || !res.body) {
-    throw new Error("Unable to download media");
+    throw new Error("Unable to download file");
   }
 
   const total = Number(res.headers.get("content-length") || 0);
   const handleId = bridge.beginFile(fileName, "video/mp4", "video");
   if (handleId < 0) {
-    throw new Error("Unable to open offline storage");
+    throw new Error("Unable to start download");
   }
 
   const reader = res.body.getReader();
@@ -139,7 +139,7 @@ export async function downloadDirectToVault({
       received += value.length;
       const ok = bridge.appendFile(handleId, bytesToBase64(value));
       if (!ok) {
-        throw new Error("Failed saving offline media");
+        throw new Error("Failed saving file");
       }
       const now = Date.now();
       const dt = Math.max(0.25, (now - lastTime) / 1000);
@@ -152,7 +152,7 @@ export async function downloadDirectToVault({
     }
     const saved = bridge.endFile(handleId, true);
     if (!saved) {
-      throw new Error("Unable to finish offline save");
+      throw new Error("Unable to finish download");
     }
     onBytesProgress?.({ downloadedBytes: received, totalBytes: total || received, speedBytesPerSec: 0 });
     return saved;
