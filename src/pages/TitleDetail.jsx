@@ -7,13 +7,14 @@ import WatchlistButton from "@/components/WatchlistButton";
 import ShareButton from "@/components/ShareButton";
 import VideoPlayer from "@/components/VideoPlayer";
 import MovieRow from "@/components/MovieRow";
-import OfflineLibraryModal from "@/components/OfflineLibraryModal";
+import OfflineLibraryModal, { TelegramAppPromptModal } from "@/components/OfflineLibraryModal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { tmdbDetails, tmdbSeason, backdropUrl, imageUrl } from "@/lib/tmdb";
 import {
   resolveDownloadSources,
   downloadDirectToVault,
   getOfflineStatus,
+  isNativeAppAvailable,
   formatMegabytes,
   formatSpeedMb,
 } from "@/lib/mediaDownload";
@@ -31,6 +32,7 @@ export default function TitleDetail() {
   const [seasonLoading, setSeasonLoading] = useState(false);
   const [player, setPlayer] = useState({ open: false, season: null, episode: null });
   const [offlineOpen, setOfflineOpen] = useState(false);
+  const [tgPromptOpen, setTgPromptOpen] = useState(false);
   const [dlState, setDlState] = useState({
     status: "idle",
     downloadedBytes: 0,
@@ -134,7 +136,7 @@ export default function TitleDetail() {
         downloadedBytes: existing.downloadedBytes || 0,
         totalBytes: existing.totalBytes || 0,
         speedBytesPerSec: 0,
-        text: `Saved offline (${formatMegabytes(existing.downloadedBytes || 0)})`,
+        text: `Offline · ${formatMegabytes(existing.downloadedBytes || 0)}`,
       });
     }
   }, [contentKey]);
@@ -159,7 +161,7 @@ export default function TitleDetail() {
           downloadedBytes: doneBytes,
           totalBytes: totalBytes || doneBytes,
           speedBytesPerSec: 0,
-          text: `Saved offline (${formatMegabytes(doneBytes)})`,
+          text: `Offline · ${formatMegabytes(doneBytes)}`,
         });
       } else if (info.state === "error") {
         setDlState({
@@ -175,10 +177,10 @@ export default function TitleDetail() {
           downloadedBytes: doneBytes,
           totalBytes,
           speedBytesPerSec: speed,
-          text: `${info.message || "Saving"} · ${mbPart}${spdPart}`,
+          text: `${info.message || "Downloading"} · ${mbPart}${spdPart}`,
         });
       }
-    }, 1500);
+    }, 1200);
 
     return () => clearInterval(timer);
   }, [dlState.status, contentKey]);
@@ -233,14 +235,24 @@ export default function TitleDetail() {
     }
   };
 
-  const triggerOfflineSave = async (targetSeason = activeSeason, targetEpisode = activeEpisode, targetTitle = displayLabel, targetKey = contentKey) => {
+  const triggerOfflineSave = async (
+    targetSeason = activeSeason,
+    targetEpisode = activeEpisode,
+    targetTitle = displayLabel,
+    targetKey = contentKey
+  ) => {
+    if (!isNativeAppAvailable()) {
+      setTgPromptOpen(true);
+      return;
+    }
+
     const bridge = window.SxNative;
     setDlState({
       status: "searching",
       downloadedBytes: 0,
       totalBytes: 0,
       speedBytesPerSec: 0,
-      text: "Preparing offline copy...",
+      text: "Preparing download...",
     });
 
     try {
@@ -260,7 +272,7 @@ export default function TitleDetail() {
 
       if (directStream) {
         if (!bridge?.beginFile) {
-          setDlState((prev) => ({ ...prev, status: "error", text: "Offline saving requires the app" }));
+          setTgPromptOpen(true);
           return;
         }
         const safeName = `${targetKey}_${Date.now()}.mp4`;
@@ -289,14 +301,14 @@ export default function TitleDetail() {
           downloadedBytes: finalBytes,
           totalBytes: finalBytes,
           speedBytesPerSec: 0,
-          text: `Saved offline (${formatMegabytes(finalBytes)})`,
+          text: `Offline · ${formatMegabytes(finalBytes)}`,
         });
         return;
       }
 
       const bestSource = (resolved.magnets || []).find((m) => m.magnet);
       if (!bestSource || !bridge?.startOfflineSave) {
-        setDlState((prev) => ({ ...prev, status: "error", text: "Unavailable for offline download" }));
+        setDlState((prev) => ({ ...prev, status: "error", text: "Unavailable offline right now" }));
         return;
       }
 
@@ -339,8 +351,14 @@ export default function TitleDetail() {
       <div className="fixed top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-4 z-40 flex items-center gap-2">
         <button
           type="button"
-          onClick={() => setOfflineOpen(true)}
-          aria-label="Offline downloads"
+          onClick={() => {
+            if (!isNativeAppAvailable()) {
+              setTgPromptOpen(true);
+            } else {
+              setOfflineOpen(true);
+            }
+          }}
+          aria-label="Offline"
           className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 border border-border/60 flex items-center justify-center text-foreground backdrop-blur-md transition"
         >
           <Download className="w-4 h-4" />
@@ -545,6 +563,8 @@ export default function TitleDetail() {
 
         {similar.length > 0 && <MovieRow title="More Like This" items={similar} loading={false} />}
       </div>
+
+      <TelegramAppPromptModal open={tgPromptOpen} onClose={() => setTgPromptOpen(false)} />
 
       <OfflineLibraryModal
         open={offlineOpen}

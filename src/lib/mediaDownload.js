@@ -13,6 +13,11 @@ export function formatSpeedMb(bytesPerSec = 0) {
   return `${(s / (1024 * 1024)).toFixed(1)} MB/s`;
 }
 
+export function isNativeAppAvailable() {
+  const bridge = window.SxNative;
+  return Boolean(bridge && (bridge.startOfflineSave || bridge.beginFile));
+}
+
 export async function resolveDownloadSources({
   apiBaseUrl,
   type = "movie",
@@ -34,7 +39,7 @@ export async function resolveDownloadSources({
 
   const res = await fetch(`${base}/resolve-download?${params.toString()}`);
   if (!res.ok) {
-    throw new Error("Unable to prepare offline media");
+    throw new Error("Unable to prepare offline download");
   }
   return res.json();
 }
@@ -72,6 +77,26 @@ export function removeOfflineItem(contentKey) {
   }
 }
 
+export function pauseOfflineItem(contentKey) {
+  const bridge = window.SxNative;
+  if (!bridge?.pauseOfflineSave) return false;
+  try {
+    return Boolean(bridge.pauseOfflineSave(contentKey));
+  } catch {
+    return false;
+  }
+}
+
+export function resumeOfflineItem(contentKey) {
+  const bridge = window.SxNative;
+  if (!bridge?.resumeOfflineSave) return false;
+  try {
+    return Boolean(bridge.resumeOfflineSave(contentKey));
+  } catch {
+    return false;
+  }
+}
+
 function bytesToBase64(uint8Array) {
   let binary = "";
   const chunkSize = 0x8000;
@@ -88,7 +113,7 @@ export async function downloadDirectToVault({
 }) {
   const bridge = window.SxNative;
   if (!bridge?.beginFile || !bridge?.appendFile || !bridge?.endFile) {
-    throw new Error("Offline saving is available in the app");
+    throw new Error("Download the app from Telegram @sarmaxstreamcommunity for offline saving");
   }
 
   const res = await fetch(url);
@@ -114,12 +139,12 @@ export async function downloadDirectToVault({
       received += value.length;
       const ok = bridge.appendFile(handleId, bytesToBase64(value));
       if (!ok) {
-        throw new Error("Failed saving offline data");
+        throw new Error("Failed saving offline media");
       }
       const now = Date.now();
       const dt = Math.max(0.25, (now - lastTime) / 1000);
       const speed = (received - lastBytes) / dt;
-      if (now - lastTime >= 400) {
+      if (now - lastTime >= 350) {
         lastTime = now;
         lastBytes = received;
       }
