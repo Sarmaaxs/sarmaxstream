@@ -107,6 +107,7 @@ jobs:
           cp MainActivity.java "$DIR/MainActivity.java"
           cp SxWidgetProvider.java "$DIR/SxWidgetProvider.java"
           cp rights/TorrentEngine.java "$DIR/TorrentEngine.java"
+          cp rights/DownloadForegroundService.java "$DIR/DownloadForegroundService.java"
           cp rights/EncryptedMediaStore.java "$DIR/EncryptedMediaStore.java"
           cp rights/NativeVaultBridge.java "$DIR/NativeVaultBridge.java"
           cp rights/cpp/CMakeLists.txt "$CPP_DIR/CMakeLists.txt"

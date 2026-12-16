@@ -11,6 +11,7 @@ PERMISSIONS = [
     "android.permission.INTERNET",
     "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.WAKE_LOCK",
     "android.permission.USE_BIOMETRIC",
@@ -51,6 +52,13 @@ def patch_manifest(manifest_text: str) -> str:
             "        </receiver>\n"
         )
         updated = updated.replace("</application>", rcv + "</application>", 1)
+
+    if "DownloadForegroundService" not in updated:
+        svc = (
+            '        <service android:name=".DownloadForegroundService" android:exported="false"\n'
+            '            android:foregroundServiceType="dataSync" />\n'
+        )
+        updated = updated.replace("</application>", svc + "</application>", 1)
 
     if "android.app.shortcuts" not in updated:
         meta = (

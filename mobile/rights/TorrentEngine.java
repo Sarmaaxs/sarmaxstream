@@ -301,7 +301,7 @@ final class TorrentEngine {
             }
 
             for (int i = 0; i < ti.numFiles(); i++) {
-                handle.filePriority(i, i == bestIdx ? Priority.SEVEN : Priority.IGNORE);
+                handle.filePriority(i, i == bestIdx ? Priority.TOP_PRIORITY : Priority.IGNORE);
             }
 
             long totalSize = ti.files().fileSize(bestIdx);
