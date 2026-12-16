@@ -1,5 +1,18 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Download, Play, Pause, Trash2, X, Send, Tv, Film, Gauge } from "lucide-react";
+import {
+  Download,
+  Play,
+  Pause,
+  Trash2,
+  X,
+  Send,
+  Tv,
+  Film,
+  Gauge,
+  Home,
+  Search,
+  Settings,
+} from "lucide-react";
 import {
   listOfflineItems,
   removeOfflineItem,
@@ -20,6 +33,42 @@ function formatEta(downloadedBytes, totalBytes, speedBytesPerSec) {
   return rem > 0 ? `${min}m ${rem}s left` : `${min}m left`;
 }
 
+export function BottomNavBar({ activeTab = "download", onSelectTab }) {
+  const tabs = [
+    { id: "home", label: "Home", icon: Home },
+    { id: "search", label: "Search", icon: Search },
+    { id: "download", label: "Download", icon: Download },
+    { id: "settings", label: "Settings", icon: Settings },
+  ];
+
+  return (
+    <nav
+      aria-label="Primary navigation"
+      className="fixed bottom-0 inset-x-0 z-40 bg-[#0d1012]/95 backdrop-blur-md border-t border-white/10 pb-[env(safe-area-inset-bottom,0px)]"
+    >
+      <div className="max-w-3xl mx-auto grid grid-cols-4 h-16 items-center px-2">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onSelectTab?.(tab.id)}
+              className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition ${
+                isActive ? "text-emerald-400" : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <Icon className={`w-5 h-5 ${isActive ? "stroke-[2.4]" : "stroke-[1.9]"}`} />
+              <span className="text-[11px] font-semibold tracking-tight">{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+}
+
 export function TelegramAppPromptModal({ open, onClose }) {
   if (!open) return null;
 
@@ -33,7 +82,7 @@ export function TelegramAppPromptModal({ open, onClose }) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 animate-bounce">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 animate-pulse">
             <Send className="w-6 h-6" />
           </div>
           <button
@@ -106,7 +155,7 @@ export function QualityPickerModal({ open, title, options = [], loading = false,
           {loading ? (
             <div className="py-8 text-center text-sm text-zinc-400">Finding best sizes...</div>
           ) : options.length === 0 ? (
-            <div className="py-8 text-center text-sm text-zinc-400">No download options available for this title right now.</div>
+            <div className="py-8 text-center text-sm text-zinc-400">No download options available right now.</div>
           ) : (
             options.map((opt, idx) => (
               <button
@@ -136,7 +185,7 @@ export function QualityPickerModal({ open, title, options = [], loading = false,
   );
 }
 
-export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
+export default function OfflineLibraryModal({ open, onClose, onPlayOffline, onNavigateTab }) {
   const [items, setItems] = useState([]);
   const [filter, setFilter] = useState("all");
 
@@ -199,11 +248,11 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
   const showSeries = filter === "all" || filter === "series";
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#0b0d0e] text-white flex flex-col">
+    <div className="fixed inset-0 z-50 bg-[#0b0d0e] text-white flex flex-col pb-16">
       <div className="flex items-center justify-between px-4 sm:px-6 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-4 border-b border-white/10 bg-[#0b0d0e]/95 backdrop-blur-md">
         <div className="flex items-center gap-2.5">
           <Download className="w-5 h-5 text-emerald-400" />
-          <h1 className="text-xl font-bold tracking-tight">Downloads</h1>
+          <h1 className="text-xl font-bold tracking-tight">Download</h1>
         </div>
         <button
           type="button"
@@ -425,6 +474,15 @@ export default function OfflineLibraryModal({ open, onClose, onPlayOffline }) {
           )}
         </section>
       </div>
+
+      <BottomNavBar
+        activeTab="download"
+        onSelectTab={(tab) => {
+          if (tab === "download") return;
+          onClose?.();
+          onNavigateTab?.(tab);
+        }}
+      />
     </div>
   );
 }

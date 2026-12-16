@@ -1,17 +1,31 @@
 package com.sarmaxstream.app;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.PowerManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.libtorrent4j.Priority;
 import org.libtorrent4j.SessionManager;
 import org.libtorrent4j.Sha1Hash;
 import org.libtorrent4j.TorrentFlags;
 import org.libtorrent4j.TorrentHandle;
+import org.libtorrent4j.TorrentInfo;
 import org.libtorrent4j.TorrentStatus;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,12 +40,16 @@ final class TorrentEngine {
 
     private static final Pattern BTIH_HEX_PATTERN =
             Pattern.compile("urn:btih:([0-9a-fA-F]{40})");
+    private static final String PREFS_NAME = "sx_downloads_state";
+    private static final String PREFS_JOBS_KEY = "active_jobs_json";
 
     private static volatile TorrentEngine instance;
 
     private final Context appContext;
+    private final SharedPreferences prefs;
     private final ExecutorService worker = Executors.newCachedThreadPool();
     private final ScheduledExecutorService poller = Executors.newSingleThreadScheduledExecutor();
+    private final Map<String, String> contentMagnets = new ConcurrentHashMap<>();
     private final Map<String, String> contentHashes = new ConcurrentHashMap<>();
     private final Map<String, String> titles = new ConcurrentHashMap<>();
     private final Map<String, String> states = new ConcurrentHashMap<>();
@@ -41,6 +59,10 @@ final class TorrentEngine {
     private final Map<String, Long> speedBytesPerSecMap = new ConcurrentHashMap<>();
     private volatile SessionManager session;
     private PowerManager.WakeLock wakeLock;
+
+    private ServerSocket streamServer;
+    private volatile String activeStreamHash;
+    private volatile boolean streamingActive;
 
     static TorrentEngine get(Context context) {
         if (instance == null) {
@@ -55,7 +77,90 @@ final class TorrentEngine {
 
     private TorrentEngine(Context context) {
         this.appContext = context.getApplicationContext();
+        this.prefs = this.appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        restorePersistedJobs();
         poller.scheduleAtFixedRate(this::pollDownloads, 1000, 1000, TimeUnit.MILLISECONDS);
+    }
+
+    private void restorePersistedJobs() {
+        String raw = prefs.getString(PREFS_JOBS_KEY, null);
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            JSONObject root = new JSONObject(raw);
+            Iterator<String> keys = root.keys();
+            boolean anyToResume = false;
+            while (keys.hasNext()) {
+                String key = keys.next();
+                JSONObject job = root.optJSONObject(key);
+                if (job == null) continue;
+                String magnet = job.optString("magnet", "");
+                String title = job.optString("title", key);
+                String st = job.optString("state", "downloading");
+                long done = job.optLong("downloadedBytes", 0L);
+                long total = job.optLong("totalBytes", 0L);
+
+                if (EncryptedMediaStore.existsInVault(appContext, key)) {
+                    long vSize = EncryptedMediaStore.getVaultFile(appContext, key).length();
+                    states.put(key, "complete");
+                    titles.put(key, title);
+                    downloadedBytesMap.put(key, vSize);
+                    totalBytesMap.put(key, vSize);
+                    messages.put(key, "Downloaded");
+                    continue;
+                }
+
+                if (!magnet.startsWith("magnet:?xt=urn:btih:")) continue;
+                contentMagnets.put(key, magnet);
+                titles.put(key, title);
+                downloadedBytesMap.put(key, done);
+                totalBytesMap.put(key, total);
+                speedBytesPerSecMap.put(key, 0L);
+
+                if ("paused".equals(st)) {
+                    states.put(key, "paused");
+                    messages.put(key, "Paused");
+                } else {
+                    states.put(key, "downloading");
+                    messages.put(key, "Resuming...");
+                    anyToResume = true;
+                }
+            }
+            persistJobs();
+            if (anyToResume) {
+                updateWakeLock(true);
+                DownloadForegroundService.startOrUpdate(appContext, "Resuming downloads...");
+                worker.execute(() -> {
+                    ensureSession();
+                    for (Map.Entry<String, String> e : contentMagnets.entrySet()) {
+                        String k = e.getKey();
+                        if ("downloading".equals(states.get(k))) {
+                            enqueueMagnet(k, e.getValue());
+                        }
+                    }
+                });
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void persistJobs() {
+        try {
+            JSONObject root = new JSONObject();
+            for (Map.Entry<String, String> entry : contentMagnets.entrySet()) {
+                String key = entry.getKey();
+                String st = states.get(key);
+                if ("complete".equals(st) || st == null) continue;
+                JSONObject job = new JSONObject();
+                job.put("magnet", entry.getValue());
+                job.put("title", titles.getOrDefault(key, key));
+                job.put("state", st);
+                job.put("downloadedBytes", downloadedBytesMap.getOrDefault(key, 0L));
+                job.put("totalBytes", totalBytesMap.getOrDefault(key, 0L));
+                root.put(key, job);
+            }
+            prefs.edit().putString(PREFS_JOBS_KEY, root.toString()).apply();
+        } catch (Exception ignored) {
+        }
     }
 
     private synchronized void updateWakeLock(boolean hasActive) {
@@ -64,18 +169,213 @@ final class TorrentEngine {
                 if (wakeLock == null) {
                     PowerManager pm = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
                     if (pm != null) {
-                        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sarmaxstream:offline_dl");
+                        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sarmaxstream:bg_dl");
                         wakeLock.setReferenceCounted(false);
                     }
                 }
                 if (wakeLock != null && !wakeLock.isHeld()) {
-                    wakeLock.acquire(2L * 60L * 60L * 1000L);
+                    wakeLock.acquire(4L * 60L * 60L * 1000L);
                 }
             } else if (wakeLock != null && wakeLock.isHeld()) {
                 wakeLock.release();
             }
         } catch (Exception ignored) {
         }
+    }
+
+    synchronized String startServer4Stream(String magnetUri) {
+        JSONObject out = new JSONObject();
+        try {
+            if (magnetUri == null || !magnetUri.startsWith("magnet:?xt=urn:btih:")) {
+                out.put("ok", false);
+                out.put("error", "Stream unavailable");
+                return out.toString();
+            }
+
+            ensureSession();
+            File cacheDir = new File(appContext.getCacheDir(), "server4_stream");
+            if (!cacheDir.exists()) //noinspection ResultOfMethodCallIgnored
+                cacheDir.mkdirs();
+
+            String hash = extractBtihHex(magnetUri);
+            if (hash == null) {
+                out.put("ok", false);
+                out.put("error", "Stream unavailable");
+                return out.toString();
+            }
+
+            activeStreamHash = hash;
+            streamingActive = true;
+            session.download(magnetUri, cacheDir, TorrentFlags.SEQUENTIAL_DOWNLOAD);
+
+            if (streamServer == null || streamServer.isClosed()) {
+                streamServer = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
+                final ServerSocket srv = streamServer;
+                worker.execute(() -> acceptLoop(srv, cacheDir));
+            }
+
+            int port = streamServer.getLocalPort();
+            out.put("ok", true);
+            out.put("url", "http://127.0.0.1:" + port + "/stream.mp4");
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("error", "Unable to start Server 4");
+            } catch (Exception ignored) {
+            }
+        }
+        return out.toString();
+    }
+
+    synchronized void stopServer4Stream() {
+        streamingActive = false;
+        activeStreamHash = null;
+    }
+
+    private void acceptLoop(ServerSocket server, File cacheDir) {
+        while (!server.isClosed()) {
+            try {
+                Socket client = server.accept();
+                worker.execute(() -> handleHttpStream(client, cacheDir));
+            } catch (Exception e) {
+                if (server.isClosed()) break;
+            }
+        }
+    }
+
+    private void handleHttpStream(Socket socket, File cacheDir) {
+        try (Socket s = socket;
+             InputStream rawIn = new BufferedInputStream(s.getInputStream());
+             OutputStream rawOut = new BufferedOutputStream(s.getOutputStream())) {
+
+            String req = readHttpHeaders(rawIn);
+            if (req.isEmpty()) return;
+
+            long rangeStart = 0;
+            long rangeEnd = -1;
+            for (String line : req.split("\r\n")) {
+                if (line.toLowerCase(Locale.ROOT).startsWith("range:")) {
+                    String val = line.substring(6).trim();
+                    if (val.startsWith("bytes=")) {
+                        String[] parts = val.substring(6).split("-", 2);
+                        if (!parts[0].isEmpty()) rangeStart = Long.parseLong(parts[0].trim());
+                        if (parts.length > 1 && !parts[1].isEmpty()) rangeEnd = Long.parseLong(parts[1].trim());
+                    }
+                }
+            }
+
+            TorrentHandle handle = null;
+            TorrentInfo ti = null;
+            for (int i = 0; i < 60 && streamingActive; i++) {
+                String h = activeStreamHash;
+                if (h != null && session != null) {
+                    handle = session.find(Sha1Hash.parseHex(h));
+                    if (handle != null && handle.isValid()) {
+                        ti = handle.torrentFile();
+                        if (ti != null && ti.numFiles() > 0) break;
+                    }
+                }
+                Thread.sleep(250);
+            }
+
+            if (handle == null || ti == null) {
+                rawOut.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                rawOut.flush();
+                return;
+            }
+
+            int bestIdx = 0;
+            long bestSize = -1;
+            for (int i = 0; i < ti.numFiles(); i++) {
+                long sz = ti.files().fileSize(i);
+                String name = ti.files().fileName(i).toLowerCase(Locale.ROOT);
+                if (name.endsWith(".mp4") || name.endsWith(".mkv") || name.endsWith(".webm")) {
+                    if (sz > bestSize) {
+                        bestSize = sz;
+                        bestIdx = i;
+                    }
+                } else if (bestSize < 0 && sz > bestSize) {
+                    bestSize = sz;
+                    bestIdx = i;
+                }
+            }
+
+            for (int i = 0; i < ti.numFiles(); i++) {
+                handle.filePriority(i, i == bestIdx ? Priority.SEVEN : Priority.IGNORE);
+            }
+
+            long totalSize = ti.files().fileSize(bestIdx);
+            if (rangeEnd < 0 || rangeEnd >= totalSize) {
+                rangeEnd = totalSize - 1;
+            }
+            long contentLength = Math.max(0, rangeEnd - rangeStart + 1);
+            File mediaFile = new File(cacheDir, ti.files().filePath(bestIdx));
+
+            int pieceLen = ti.pieceLength();
+            int numPieces = ti.numPieces();
+            long fileOffset = ti.files().fileOffset(bestIdx);
+
+            String headers =
+                    "HTTP/1.1 206 Partial Content\r\n" +
+                    "Content-Type: video/mp4\r\n" +
+                    "Accept-Ranges: bytes\r\n" +
+                    "Content-Range: bytes " + rangeStart + "-" + rangeEnd + "/" + totalSize + "\r\n" +
+                    "Content-Length: " + contentLength + "\r\n" +
+                    "Connection: close\r\n\r\n";
+            rawOut.write(headers.getBytes(StandardCharsets.US_ASCII));
+            rawOut.flush();
+
+            byte[] buf = new byte[64 * 1024];
+            long pos = rangeStart;
+            while (pos <= rangeEnd && streamingActive && handle.isValid()) {
+                int piece = (int) ((fileOffset + pos) / pieceLen);
+                if (piece >= 0 && piece < numPieces && !handle.havePiece(piece)) {
+                    for (int p = piece; p < Math.min(numPieces, piece + 8); p++) {
+                        if (!handle.havePiece(p)) {
+                            handle.piecePriority(p, Priority.TOP_PRIORITY);
+                            handle.setPieceDeadline(p, (p - piece) * 150);
+                        }
+                    }
+                    Thread.sleep(150);
+                    continue;
+                }
+
+                if (!mediaFile.exists()) {
+                    Thread.sleep(150);
+                    continue;
+                }
+
+                try (RandomAccessFile raf = new RandomAccessFile(mediaFile, "r")) {
+                    raf.seek(pos);
+                    int toRead = (int) Math.min(buf.length, rangeEnd - pos + 1);
+                    int n = raf.read(buf, 0, toRead);
+                    if (n <= 0) {
+                        Thread.sleep(100);
+                        continue;
+                    }
+                    rawOut.write(buf, 0, n);
+                    rawOut.flush();
+                    pos += n;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String readHttpHeaders(InputStream in) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        int curr;
+        int state = 0;
+        while ((curr = in.read()) != -1) {
+            baos.write(curr);
+            if (state == 0 && curr == '\r') state = 1;
+            else if (state == 1 && curr == '\n') state = 2;
+            else if (state == 2 && curr == '\r') state = 3;
+            else if (state == 3 && curr == '\n') break;
+            else state = 0;
+            if (baos.size() > 16384) break;
+        }
+        return baos.toString(StandardCharsets.UTF_8.name());
     }
 
     String startAuthorized(String contentKey) {
@@ -102,45 +402,63 @@ final class TorrentEngine {
         if (displayTitle != null && !displayTitle.isEmpty()) {
             titles.put(contentKey, displayTitle);
         }
+        contentMagnets.put(contentKey, magnetUri);
         states.put(contentKey, "queued");
         messages.put(contentKey, "Starting...");
         downloadedBytesMap.put(contentKey, 0L);
         totalBytesMap.put(contentKey, 0L);
         speedBytesPerSecMap.put(contentKey, 0L);
+        persistJobs();
         updateWakeLock(true);
+        DownloadForegroundService.startOrUpdate(appContext, "Downloading " + titles.getOrDefault(contentKey, "media"));
 
-        worker.execute(() -> {
-            try {
-                ensureSession();
-                File stagingDir = ensureStagingDir();
-
-                String infoHash = extractBtihHex(magnetUri);
-                if (infoHash != null) {
-                    contentHashes.put(contentKey, infoHash);
-                }
-
-                session.download(magnetUri, stagingDir, TorrentFlags.SEQUENTIAL_DOWNLOAD);
-                states.put(contentKey, "downloading");
-                messages.put(contentKey, "Downloading");
-            } catch (Exception e) {
-                states.put(contentKey, "error");
-                messages.put(contentKey, "Download interrupted");
-                refreshWakeLockState();
-            }
-        });
+        worker.execute(() -> enqueueMagnet(contentKey, magnetUri));
 
         return status(contentKey);
     }
 
-    private void refreshWakeLockState() {
+    private void enqueueMagnet(String contentKey, String magnetUri) {
+        try {
+            ensureSession();
+            File stagingDir = ensureStagingDir();
+
+            String infoHash = extractBtihHex(magnetUri);
+            if (infoHash != null) {
+                contentHashes.put(contentKey, infoHash);
+            }
+
+            session.download(magnetUri, stagingDir, TorrentFlags.SEQUENTIAL_DOWNLOAD);
+            states.put(contentKey, "downloading");
+            messages.put(contentKey, "Downloading");
+            persistJobs();
+        } catch (Exception e) {
+            states.put(contentKey, "error");
+            messages.put(contentKey, "Download interrupted");
+            persistJobs();
+            refreshBackgroundState();
+        }
+    }
+
+    private void refreshBackgroundState() {
         boolean anyActive = false;
-        for (String st : states.values()) {
+        String activeTitle = null;
+        for (Map.Entry<String, String> e : states.entrySet()) {
+            String st = e.getValue();
             if ("downloading".equals(st) || "queued".equals(st) || "protecting".equals(st)) {
                 anyActive = true;
+                activeTitle = titles.get(e.getKey());
                 break;
             }
         }
         updateWakeLock(anyActive);
+        if (anyActive) {
+            DownloadForegroundService.startOrUpdate(
+                    appContext,
+                    activeTitle != null ? "Downloading " + activeTitle : "Downloading in background"
+            );
+        } else {
+            DownloadForegroundService.stopService(appContext);
+        }
     }
 
     private void pollDownloads() {
@@ -171,12 +489,13 @@ final class TorrentEngine {
                     speedBytesPerSecMap.put(contentKey, 0L);
                     states.put(contentKey, "protecting");
                     messages.put(contentKey, "Saving offline...");
+                    persistJobs();
                     worker.execute(() -> finalizeAndProtect(contentKey, handle));
                 }
             } catch (Exception ignored) {
             }
         }
-        refreshWakeLockState();
+        refreshBackgroundState();
     }
 
     private void finalizeAndProtect(String contentKey, TorrentHandle handle) {
@@ -187,7 +506,8 @@ final class TorrentEngine {
             if (target == null || !target.exists()) {
                 states.put(contentKey, "error");
                 messages.put(contentKey, "Unable to save");
-                refreshWakeLockState();
+                persistJobs();
+                refreshBackgroundState();
                 return;
             }
 
@@ -195,16 +515,19 @@ final class TorrentEngine {
             EncryptedMediaStore.encryptFileToVault(appContext, contentKey, target);
             deleteRecursive(target);
 
+            contentMagnets.remove(contentKey);
             downloadedBytesMap.put(contentKey, size);
             totalBytesMap.put(contentKey, size);
             speedBytesPerSecMap.put(contentKey, 0L);
             states.put(contentKey, "complete");
             messages.put(contentKey, "Downloaded");
+            persistJobs();
         } catch (Exception e) {
             states.put(contentKey, "error");
             messages.put(contentKey, "Unable to save");
+            persistJobs();
         } finally {
-            refreshWakeLockState();
+            refreshBackgroundState();
         }
     }
 
@@ -254,10 +577,12 @@ final class TorrentEngine {
         totalBytesMap.remove(contentKey);
         speedBytesPerSecMap.remove(contentKey);
         contentHashes.remove(contentKey);
+        contentMagnets.remove(contentKey);
+        persistJobs();
         File f = EncryptedMediaStore.getVaultFile(appContext, contentKey);
         //noinspection ResultOfMethodCallIgnored
         boolean deleted = !f.exists() || f.delete();
-        refreshWakeLockState();
+        refreshBackgroundState();
         return deleted;
     }
 
@@ -365,18 +690,19 @@ final class TorrentEngine {
     private boolean control(String contentKey, boolean resume) {
         try {
             String hash = contentHashes.get(contentKey);
-            if (hash == null || session == null) return false;
-            TorrentHandle handle = session.find(Sha1Hash.parseHex(hash));
-            if (handle == null || !handle.isValid()) return false;
-            if (resume) {
-                handle.resume();
-                updateWakeLock(true);
-            } else {
-                handle.pause();
-                refreshWakeLockState();
+            if (hash != null && session != null) {
+                TorrentHandle handle = session.find(Sha1Hash.parseHex(hash));
+                if (handle != null && handle.isValid()) {
+                    if (resume) handle.resume();
+                    else handle.pause();
+                }
+            } else if (resume && contentMagnets.containsKey(contentKey)) {
+                worker.execute(() -> enqueueMagnet(contentKey, contentMagnets.get(contentKey)));
             }
             states.put(contentKey, resume ? "downloading" : "paused");
             messages.put(contentKey, resume ? "Downloading" : "Paused");
+            persistJobs();
+            refreshBackgroundState();
             return true;
         } catch (Exception e) {
             return false;
