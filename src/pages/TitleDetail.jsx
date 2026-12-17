@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useParams, Link, useLocation } from "react-router-dom";
+import { useParams, Link, useLocation, useNavigate } from "react-router-dom";
 import { Play, Star, Clock, Calendar, Download, Loader2, User } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import BackButton from "@/components/BackButton";
@@ -7,21 +7,15 @@ import WatchlistButton from "@/components/WatchlistButton";
 import ShareButton from "@/components/ShareButton";
 import VideoPlayer from "@/components/VideoPlayer";
 import MovieRow from "@/components/MovieRow";
-import OfflineLibraryModal, {
-  TelegramAppPromptModal,
-  QualityPickerModal,
-} from "@/components/OfflineLibraryModal";
+import OfflineLibraryModal, { QualityPickerModal } from "@/components/OfflineLibraryModal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { tmdbDetails, tmdbSeason, backdropUrl, imageUrl } from "@/lib/tmdb";
-import {
-  resolveDownloadSources,
-  downloadDirectToVault,
-  isNativeAppAvailable,
-} from "@/lib/mediaDownload";
+import { resolveDownloadSources, downloadDirectToVault } from "@/lib/mediaDownload";
 
 export default function TitleDetail() {
   const { type, id } = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const autoplayRef = useRef(false);
   const resumeRef = useRef(null);
   const [data, setData] = useState(null);
@@ -32,7 +26,6 @@ export default function TitleDetail() {
   const [seasonLoading, setSeasonLoading] = useState(false);
   const [player, setPlayer] = useState({ open: false, season: null, episode: null });
   const [offlineOpen, setOfflineOpen] = useState(false);
-  const [tgPromptOpen, setTgPromptOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerLoading, setPickerLoading] = useState(false);
   const [qualityOptions, setQualityOptions] = useState([]);
@@ -182,11 +175,6 @@ export default function TitleDetail() {
     targetTitle = displayLabel,
     targetKey = defaultKey
   ) => {
-    if (!isNativeAppAvailable()) {
-      setTgPromptOpen(true);
-      return;
-    }
-
     setPendingTarget({
       season: targetSeason,
       episode: targetEpisode,
@@ -210,8 +198,8 @@ export default function TitleDetail() {
 
       const opts = [
         ...(resolved.streams || []).map((s) => ({
-          title: s.title || `${targetTitle} (${s.quality || "HD"})`,
-          quality: s.quality || "HD",
+          title: s.title || `${targetTitle} (${s.quality || "720p"})`,
+          quality: s.quality || "720p",
           sizeBytes: Number(s.sizeBytes || 0),
           url: s.url,
         })),
@@ -262,18 +250,11 @@ export default function TitleDetail() {
       <Navbar />
       <BackButton />
 
-      {/* Downloads icon left of account button */}
       <div className="fixed top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-4 z-40 flex items-center gap-2">
         <button
           type="button"
-          onClick={() => {
-            if (!isNativeAppAvailable()) {
-              setTgPromptOpen(true);
-            } else {
-              setOfflineOpen(true);
-            }
-          }}
-          aria-label="Downloads"
+          onClick={() => setOfflineOpen(true)}
+          aria-label="Download"
           className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 border border-border/60 flex items-center justify-center text-foreground backdrop-blur-md transition"
         >
           <Download className="w-4 h-4" />
@@ -351,7 +332,7 @@ export default function TitleDetail() {
                 type="button"
                 onClick={() => openQualityChoice()}
                 disabled={starting}
-                className="flex items-center gap-2 h-12 px-6 rounded-full bg-white/10 text-foreground font-semibold border border-border/60 hover:bg-white/15 transition disabled:opacity-60"
+                className="flex items-center gap-2 h-12 px-6 rounded-full bg-emerald-500/15 text-emerald-300 font-semibold border border-emerald-500/40 hover:bg-emerald-500/25 transition disabled:opacity-60"
               >
                 {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                 <span>Download</span>
@@ -486,14 +467,17 @@ export default function TitleDetail() {
         onClose={() => setPickerOpen(false)}
       />
 
-      <TelegramAppPromptModal open={tgPromptOpen} onClose={() => setTgPromptOpen(false)} />
-
       <OfflineLibraryModal
         open={offlineOpen}
         onClose={() => setOfflineOpen(false)}
         onPlayOffline={() => {
           setOfflineOpen(false);
           play();
+        }}
+        onNavigateTab={(tab) => {
+          if (tab === "home") navigate("/");
+          else if (tab === "search") navigate("/search");
+          else if (tab === "settings") navigate("/account");
         }}
       />
 

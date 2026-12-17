@@ -128,7 +128,7 @@ final class TorrentEngine {
             persistJobs();
             if (anyToResume) {
                 updateWakeLock(true);
-                DownloadForegroundService.startOrUpdate(appContext, "Resuming downloads...");
+                DownloadForegroundService.updateProgress(appContext, "Sarmaxstream", "Resuming download...", 0, true);
                 worker.execute(() -> {
                     ensureSession();
                     for (Map.Entry<String, String> e : contentMagnets.entrySet()) {
@@ -301,7 +301,7 @@ final class TorrentEngine {
             }
 
             for (int i = 0; i < ti.numFiles(); i++) {
-                handle.filePriority(i, i == bestIdx ? Priority.TOP_PRIORITY : Priority.IGNORE);
+                handle.filePriority(i, i == bestIdx ? Priority.SEVEN : Priority.IGNORE);
             }
 
             long totalSize = ti.files().fileSize(bestIdx);
@@ -399,9 +399,8 @@ final class TorrentEngine {
             return status(contentKey);
         }
 
-        if (displayTitle != null && !displayTitle.isEmpty()) {
-            titles.put(contentKey, displayTitle);
-        }
+        String label = (displayTitle != null && !displayTitle.isEmpty()) ? displayTitle : contentKey;
+        titles.put(contentKey, label);
         contentMagnets.put(contentKey, magnetUri);
         states.put(contentKey, "queued");
         messages.put(contentKey, "Starting...");
@@ -410,7 +409,7 @@ final class TorrentEngine {
         speedBytesPerSecMap.put(contentKey, 0L);
         persistJobs();
         updateWakeLock(true);
-        DownloadForegroundService.startOrUpdate(appContext, "Downloading " + titles.getOrDefault(contentKey, "media"));
+        DownloadForegroundService.updateProgress(appContext, label, "Starting download...", 0, true);
 
         worker.execute(() -> enqueueMagnet(contentKey, magnetUri));
 
@@ -440,25 +439,30 @@ final class TorrentEngine {
     }
 
     private void refreshBackgroundState() {
-        boolean anyActive = false;
-        String activeTitle = null;
+        String activeKey = null;
         for (Map.Entry<String, String> e : states.entrySet()) {
             String st = e.getValue();
             if ("downloading".equals(st) || "queued".equals(st) || "protecting".equals(st)) {
-                anyActive = true;
-                activeTitle = titles.get(e.getKey());
+                activeKey = e.getKey();
                 break;
             }
         }
-        updateWakeLock(anyActive);
-        if (anyActive) {
-            DownloadForegroundService.startOrUpdate(
-                    appContext,
-                    activeTitle != null ? "Downloading " + activeTitle : "Downloading in background"
-            );
-        } else {
+        if (activeKey == null) {
+            updateWakeLock(false);
             DownloadForegroundService.stopService(appContext);
+            return;
         }
+        updateWakeLock(true);
+        String title = titles.getOrDefault(activeKey, "Sarmaxstream");
+        long done = downloadedBytesMap.getOrDefault(activeKey, 0L);
+        long total = totalBytesMap.getOrDefault(activeKey, 0L);
+        long speed = speedBytesPerSecMap.getOrDefault(activeKey, 0L);
+        int pct = total > 0 ? (int) Math.max(0, Math.min(100, (done * 100L) / total)) : 0;
+        String doneMb = String.format(Locale.US, "%.1f MB", done / (1024.0 * 1024.0));
+        String totalMb = total > 0 ? String.format(Locale.US, "%.1f MB", total / (1024.0 * 1024.0)) : "";
+        String speedStr = speed > 0 ? String.format(Locale.US, " · %.1f MB/s", speed / (1024.0 * 1024.0)) : "";
+        String detail = total > 0 ? (doneMb + " / " + totalMb + speedStr) : (doneMb + speedStr);
+        DownloadForegroundService.updateProgress(appContext, title, detail, pct, total <= 0);
     }
 
     private void pollDownloads() {
@@ -495,6 +499,7 @@ final class TorrentEngine {
             } catch (Exception ignored) {
             }
         }
+        persistJobs();
         refreshBackgroundState();
     }
 

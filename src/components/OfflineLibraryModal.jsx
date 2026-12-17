@@ -5,7 +5,6 @@ import {
   Pause,
   Trash2,
   X,
-  Send,
   Tv,
   Film,
   Gauge,
@@ -69,63 +68,21 @@ export function BottomNavBar({ activeTab = "download", onSelectTab }) {
   );
 }
 
-export function TelegramAppPromptModal({ open, onClose }) {
-  if (!open) return null;
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-sm rounded-3xl bg-[#111315] border border-emerald-500/30 p-6 text-white shadow-[0_24px_80px_rgba(16,185,129,0.25)] transition-all duration-200"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 animate-pulse">
-            <Send className="w-6 h-6" />
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-white/80 transition"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <h3 className="mt-4 text-xl font-bold tracking-tight">Download the Sarmaxstream App</h3>
-        <p className="mt-2 text-sm text-zinc-300 leading-relaxed">
-          Get the app from Telegram{" "}
-          <span className="font-semibold text-emerald-400">@sarmaxstreamcommunity</span> to download movies and shows and watch offline.
-        </p>
-
-        <div className="mt-5 flex flex-col gap-2.5">
-          <a
-            href="https://t.me/sarmaxstreamcommunity"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full h-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.98]"
-          >
-            <Send className="w-4 h-4" />
-            <span>Open sarmaxstreamcommunity</span>
-          </a>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-full h-10 rounded-full bg-white/5 hover:bg-white/10 text-zinc-300 text-xs font-medium transition"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function QualityPickerModal({ open, title, options = [], loading = false, onSelect, onClose }) {
   if (!open) return null;
+
+  // Keep only one clean option per quality tier (e.g., 1080p, 720p, 480p)
+  const dedupedOptions = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const opt of options) {
+      const tier = opt.quality || "720p";
+      if (seen.has(tier)) continue;
+      seen.add(tier);
+      out.push(opt);
+    }
+    return out;
+  }, [options]);
 
   return (
     <div
@@ -139,7 +96,7 @@ export function QualityPickerModal({ open, title, options = [], loading = false,
         <div className="flex items-center justify-between pb-3 border-b border-white/10">
           <div className="flex items-center gap-2 min-w-0">
             <Gauge className="w-5 h-5 text-emerald-400 shrink-0" />
-            <h3 className="font-bold text-base truncate">Choose Quality · {title}</h3>
+            <h3 className="font-bold text-base truncate">Select Quality · {title}</h3>
           </div>
           <button
             type="button"
@@ -153,27 +110,26 @@ export function QualityPickerModal({ open, title, options = [], loading = false,
 
         <div className="mt-4 max-h-[60vh] overflow-y-auto space-y-2.5">
           {loading ? (
-            <div className="py-8 text-center text-sm text-zinc-400">Finding best sizes...</div>
-          ) : options.length === 0 ? (
+            <div className="py-8 text-center text-sm text-zinc-400">Checking quality options...</div>
+          ) : dedupedOptions.length === 0 ? (
             <div className="py-8 text-center text-sm text-zinc-400">No download options available right now.</div>
           ) : (
-            options.map((opt, idx) => (
+            dedupedOptions.map((opt, idx) => (
               <button
-                key={`${opt.hash || opt.url || idx}`}
+                key={`${opt.quality || idx}`}
                 type="button"
                 onClick={() => onSelect?.(opt)}
                 className="w-full text-left p-3.5 rounded-xl bg-white/5 hover:bg-emerald-500/15 border border-white/10 hover:border-emerald-400/40 transition flex items-center justify-between gap-3"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-xs font-bold">
-                      {opt.quality || "HD"}
+                    <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-xs font-bold">
+                      {opt.quality || "720p"}
                     </span>
                     <span className="text-sm font-semibold text-white">
-                      {opt.sizeBytes > 0 ? formatMegabytes(opt.sizeBytes) : "Size varies"}
+                      {opt.sizeBytes > 0 ? formatMegabytes(opt.sizeBytes) : "Fast download"}
                     </span>
                   </div>
-                  <div className="text-xs text-zinc-400 truncate mt-1">{opt.title}</div>
                 </div>
                 <Download className="w-4 h-4 text-emerald-400 shrink-0" />
               </button>
