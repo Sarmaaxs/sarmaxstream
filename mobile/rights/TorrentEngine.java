@@ -300,8 +300,9 @@ final class TorrentEngine {
                 }
             }
 
+            Priority selectedPriority = Priority.fromSwig(1);
             for (int i = 0; i < ti.numFiles(); i++) {
-                handle.filePriority(i, i == bestIdx ? Priority.NORMAL : Priority.IGNORE);
+                handle.filePriority(i, i == bestIdx ? selectedPriority : Priority.IGNORE);
             }
 
             long totalSize = ti.files().fileSize(bestIdx);
