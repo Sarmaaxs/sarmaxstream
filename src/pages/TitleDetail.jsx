@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useParams, Link, useLocation, useNavigate } from "react-router-dom";
-import { Play, Star, Clock, Calendar, Download, Loader2, User } from "lucide-react";
+import { Play, Star, Clock, Calendar, Download, Loader2 } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import BackButton from "@/components/BackButton";
 import WatchlistButton from "@/components/WatchlistButton";
@@ -249,24 +249,6 @@ export default function TitleDetail() {
     <div className="min-h-screen bg-background">
       <Navbar />
       <BackButton />
-
-      <div className="fixed top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-4 z-40 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setOfflineOpen(true)}
-          aria-label="Download"
-          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 border border-border/60 flex items-center justify-center text-foreground backdrop-blur-md transition"
-        >
-          <Download className="w-4 h-4" />
-        </button>
-        <Link
-          to="/account"
-          aria-label="Account"
-          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 border border-border/60 flex items-center justify-center text-foreground backdrop-blur-md transition"
-        >
-          <User className="w-4 h-4" />
-        </Link>
-      </div>
 
       <div className="relative h-[52vh] min-h-[360px] w-full overflow-hidden">
         {backdropUrl(data.backdrop_path) && (
