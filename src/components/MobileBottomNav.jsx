@@ -1,13 +1,13 @@
 import React from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Home, Search, Bookmark, Music4, BookOpen } from "lucide-react";
+import { Home, Search, Download, Settings, Bookmark } from "lucide-react";
 
 const TABS = [
   { label: "Home", to: "/", icon: Home, match: (p) => p === "/" },
   { label: "Search", to: "/search", icon: Search, match: (p) => p.startsWith("/search") },
-  { label: "Music", to: "/music", icon: Music4, match: (p) => p.startsWith("/music") },
-  { label: "Books", to: "/books", icon: BookOpen, match: (p) => p.startsWith("/books") },
+  { label: "Downloads", to: "/downloads", icon: Download, match: (p) => p.startsWith("/downloads") },
   { label: "My List", to: "/watchlist", icon: Bookmark, match: (p) => p.startsWith("/watchlist") },
+  { label: "Settings", to: "/settings", icon: Settings, match: (p) => p.startsWith("/settings") },
 ];
 
 const HIDDEN_ON = ["/login", "/register", "/forgot-password", "/reset-password"];
@@ -15,7 +15,6 @@ const HIDDEN_ON = ["/login", "/register", "/forgot-password", "/reset-password"]
 export default function MobileBottomNav() {
   const { pathname } = useLocation();
   if (HIDDEN_ON.includes(pathname)) return null;
-  const inMusic = pathname.startsWith("/music");
 
   return (
     <nav
@@ -23,10 +22,8 @@ export default function MobileBottomNav() {
       className="md:hidden fixed bottom-0 left-0 right-0 z-50 border-t border-border/60 bg-background/90 backdrop-blur-xl pb-safe"
     >
       <ul className="flex items-stretch justify-around h-14">
-        {TABS.map(({ label, to: baseTo, icon: Icon, match }) => {
-          // Inside the music section, the Search tab searches music.
-          const to = label === "Search" && inMusic ? "/music/search" : baseTo;
-          const active = label === "Search" && inMusic ? pathname === "/music/search" : match(pathname);
+        {TABS.map(({ label, to, icon: Icon, match }) => {
+          const active = match(pathname);
           return (
             <li key={to} className="flex-1">
               <Link
