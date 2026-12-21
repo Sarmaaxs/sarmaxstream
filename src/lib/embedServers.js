@@ -85,25 +85,8 @@ export function getEmbedServers({
 }) {
   const servers = [
     {
-      id: "vidcore",
-      label: "Server 1 (VidCore)",
-      kind: "iframe",
-      url: buildVidCoreUrl({
-        mediaType,
-        tmdbId,
-        season,
-        episode,
-        autoplay,
-        startAt,
-        title,
-        poster,
-        themeColor,
-        lang,
-      }),
-    },
-    {
       id: "vidlink",
-      label: "Server 2 (VidLink)",
+      label: "Server 1 (VidLink)",
       kind: "iframe",
       url: buildVidLinkUrl({
         mediaType,
@@ -125,6 +108,24 @@ export function getEmbedServers({
       url: server4Url,
     });
   }
+
+  servers.push({
+    id: "vidcore",
+    label: "Server 5 (VidCore)",
+    kind: "iframe",
+    url: buildVidCoreUrl({
+      mediaType,
+      tmdbId,
+      season,
+      episode,
+      autoplay,
+      startAt,
+      title,
+      poster,
+      themeColor,
+      lang,
+    }),
+  });
 
   return servers;
 }
