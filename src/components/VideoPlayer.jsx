@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { pushBackHandler } from "@/lib/backStack";
 import {
@@ -20,6 +20,9 @@ const SERVER_KEY = "sarmaxstream:movie-server";
 const VL =
   "primaryColor=e5484d&secondaryColor=a2a2a2&iconColor=ffffff&title=true&poster=true&autoplay=true";
 const VC = "autoPlay=true&title=true&poster=true&theme=e5484d";
+const VIDCORE_BASE =
+  (typeof import.meta !== "undefined" && import.meta.env?.VITE_VIDCORE_URL) ||
+  "https://vidcore.io";
 
 const SERVERS = [
   {
@@ -59,8 +62,8 @@ const SERVERS = [
     label: "Server 5",
     url: (tv, id, s, e) =>
       tv
-        ? `https://vidcore.io/tv/${id}/${s}/${e}?${VC}`
-        : `https://vidcore.io/movie/${id}?${VC}`,
+        ? `${VIDCORE_BASE}/embed/tv/${id}/${s}/${e}?${VC}`
+        : `${VIDCORE_BASE}/movie/${id}?${VC}`,
   },
 ];
 
@@ -88,18 +91,43 @@ export default function VideoPlayer({
 }) {
   const navigate = useNavigate();
   const tv = mediaType === "tv";
-  const s = season || 1;
-  const e = episode || 1;
-  const id = encodeURIComponent(tmdbId);
+  const s = Number(season) > 0 ? Number(season) : 1;
+  const e = Number(episode) > 0 ? Number(episode) : 1;
+  const hasId = tmdbId !== undefined && tmdbId !== null && String(tmdbId).trim() !== "";
+  const id = hasId ? encodeURIComponent(String(tmdbId).trim()) : "";
+
+  const resetTimerRef = useRef(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (resetTimerRef.current) {
+        window.clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const scheduleStatusReset = (nextState, nextJob = null, ms = 2500) => {
+    if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current) return;
+      setTorrentState(nextState);
+      setTorrentJob(nextJob);
+    }, ms);
+  };
 
   const { index, onLoad, failedAll, retry, switchServer } = useAutoServer({
     ids: SERVER_IDS,
     storageKey: SERVER_KEY,
     resetKey: `${tmdbId}|${mediaType}|${s}|${e}|${open}`,
-    getSrc: (i) => SERVERS[i].url(tv, id, s, e),
+    getSrc: (i) => (hasId ? SERVERS[i].url(tv, id, s, e) : ""),
   });
 
-  const src = SERVERS[index].url(tv, id, s, e);
+  const safeIndex = index >= 0 && index < SERVERS.length ? index : 0;
+  const src = hasId ? SERVERS[safeIndex].url(tv, id, s, e) : "";
   const [loading, setLoading] = useState(true);
   const [torrentState, setTorrentState] = useState("idle");
   const [torrentJob, setTorrentJob] = useState(null);
@@ -108,11 +136,19 @@ export default function VideoPlayer({
 
   // Reset spinner when the movie, episode, or server changes
   useEffect(() => {
+    if (!open || !hasId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
-  }, [open, src]);
+  }, [open, hasId, src]);
 
   // Reset torrent state when switching titles/episodes or reopening
   useEffect(() => {
+    if (resetTimerRef.current) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
     setTorrentJob(null);
     setTorrentState("idle");
   }, [contentKey, open]);
@@ -122,6 +158,7 @@ export default function VideoPlayer({
     if (
       !open ||
       !isNative ||
+      !hasId ||
       !torrentJob ||
       !["checking-torrent", "queued", "downloading", "paused"].includes(
         torrentJob.state
@@ -137,7 +174,7 @@ export default function VideoPlayer({
     const timer = window.setInterval(() => {
       try {
         const raw = statusFn.call(native, contentKey);
-        if (!raw) return;
+        if (!raw || !mountedRef.current) return;
         const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
         if (parsed && typeof parsed === "object") {
           setTorrentJob(parsed);
@@ -151,9 +188,10 @@ export default function VideoPlayer({
     }, 1400);
 
     return () => window.clearInterval(timer);
-  }, [open, contentKey, torrentJob?.state]);
+  }, [open, hasId, contentKey, torrentJob?.state]);
 
   const findTorrentMagnet = async (movieTitle, releaseYear) => {
+    if (!movieTitle) return null;
     try {
       const yts = await searchYTS(movieTitle, releaseYear);
       if (yts) return yts;
@@ -177,7 +215,7 @@ export default function VideoPlayer({
       q
     )}&limit=1&sort_by=seeds`;
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 7000);
+    const t = window.setTimeout(() => ctrl.abort(), 7000);
     try {
       const res = await fetch(url, { signal: ctrl.signal });
       if (!res.ok) return null;
@@ -190,7 +228,7 @@ export default function VideoPlayer({
         movie.title_long || movieTitle
       )}&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.tracker.cl%3A1337%2Fannounce`;
     } finally {
-      clearTimeout(t);
+      window.clearTimeout(t);
     }
   };
 
@@ -198,7 +236,7 @@ export default function VideoPlayer({
     const q = releaseYear ? `${movieTitle} ${releaseYear}` : movieTitle;
     const url = `https://apibay.org/q.php?q=${encodeURIComponent(q)}&cat=200`;
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 7000);
+    const t = window.setTimeout(() => ctrl.abort(), 7000);
     try {
       const res = await fetch(url, { signal: ctrl.signal });
       if (!res.ok) return null;
@@ -216,7 +254,7 @@ export default function VideoPlayer({
         hit.name
       )}&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce`;
     } finally {
-      clearTimeout(t);
+      window.clearTimeout(t);
     }
   };
 
@@ -225,7 +263,7 @@ export default function VideoPlayer({
     if (typeof native?.startTorrentDownload !== "function") {
       console.warn("SxNative.startTorrentDownload not available");
       setTorrentState("error");
-      setTimeout(() => setTorrentState("idle"), 2500);
+      scheduleStatusReset("idle", null, 2500);
       return;
     }
 
@@ -234,18 +272,17 @@ export default function VideoPlayer({
 
     try {
       const magnet = await findTorrentMagnet(title, year);
+      if (!mountedRef.current) return;
       if (!magnet) {
         setTorrentState("notfound");
         setTorrentJob({ state: "notfound" });
-        setTimeout(() => {
-          setTorrentState("idle");
-          setTorrentJob(null);
-        }, 2500);
+        scheduleStatusReset("idle", null, 2500);
         return;
       }
 
       const raw = native.startTorrentDownload(contentKey, magnet);
       const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!mountedRef.current) return;
       if (parsed && typeof parsed === "object") {
         setTorrentJob(parsed);
         setTorrentState(parsed.state || "queued");
@@ -255,18 +292,16 @@ export default function VideoPlayer({
       }
     } catch (err) {
       console.error("Torrent download failed:", err);
+      if (!mountedRef.current) return;
       setTorrentState("error");
       setTorrentJob({ state: "error" });
-      setTimeout(() => {
-        setTorrentState("idle");
-        setTorrentJob(null);
-      }, 2500);
+      scheduleStatusReset("idle", null, 2500);
     }
   };
 
   // Remember for "Continue Watching"
   useEffect(() => {
-    if (!open) return;
+    if (!open || !hasId) return;
     recordContinueWatching(
       {
         id: tmdbId,
@@ -275,9 +310,9 @@ export default function VideoPlayer({
         backdrop_path: backdrop,
         media_type: mediaType,
       },
-      { season, episode }
+      { season: s, episode: e }
     ).catch(() => {});
-  }, [open, tmdbId, mediaType, title, poster, backdrop, season, episode]);
+  }, [open, hasId, tmdbId, mediaType, title, poster, backdrop, s, e]);
 
   // Lock background scroll while player is open
   useEffect(() => {
@@ -310,14 +345,14 @@ export default function VideoPlayer({
   // Android Back button closes the player first
   useEffect(() => {
     if (!open) return undefined;
-    return pushBackHandler(() => onClose());
+    return pushBackHandler(() => onClose?.());
   }, [open, onClose]);
 
   // Escape key closes player
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (ev) => {
-      if (ev.key === "Escape") onClose();
+      if (ev.key === "Escape") onClose?.();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -519,7 +554,7 @@ export default function VideoPlayer({
       {/* top bar */}
       <div className="sticky top-0 z-20 h-14 flex items-center gap-3 px-3 sm:px-6 glass-strong border-b border-border/60">
         <button
-          onClick={onClose}
+          onClick={() => onClose?.()}
           aria-label="Back"
           className="w-10 h-10 shrink-0 rounded-full bg-white/10 border border-white/15 flex items-center justify-center hover:bg-white/15 transition"
         >
@@ -546,17 +581,21 @@ export default function VideoPlayer({
               </div>
             )}
 
-            {failedAll ? (
+            {!hasId || failedAll ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6">
                 <span className="text-sm text-muted-foreground">
-                  Couldn&apos;t load the stream right now.
+                  {hasId
+                    ? "Couldn't load the stream right now."
+                    : "Missing media ID for playback."}
                 </span>
-                <button
-                  onClick={retry}
-                  className="h-9 px-5 rounded-full bg-primary text-primary-foreground text-xs font-semibold hover:brightness-110 transition"
-                >
-                  Try again
-                </button>
+                {hasId && (
+                  <button
+                    onClick={retry}
+                    className="h-9 px-5 rounded-full bg-primary text-primary-foreground text-xs font-semibold hover:brightness-110 transition"
+                  >
+                    Try again
+                  </button>
+                )}
               </div>
             ) : (
               <iframe
@@ -564,13 +603,17 @@ export default function VideoPlayer({
                 src={src}
                 title={title}
                 allowFullScreen
-                referrerPolicy="origin"
+                referrerPolicy="strict-origin-when-cross-origin"
                 allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                 className="absolute inset-0 w-full h-full"
                 style={{ border: 0 }}
                 onLoad={() => {
                   setLoading(false);
                   onLoad();
+                }}
+                onError={() => {
+                  setLoading(false);
+                  switchServer();
                 }}
               />
             )}
@@ -620,7 +663,7 @@ export default function VideoPlayer({
               className="flex items-center gap-1 hover:text-foreground transition"
             >
               <RefreshCw className="w-3.5 h-3.5" /> Not playing? Try another
-              server (now: Server {index + 1})
+              server (now: Server {safeIndex + 1})
             </button>
           </div>
 
