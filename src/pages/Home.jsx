@@ -24,65 +24,56 @@ const GENRE_ROWS = [
 ];
 
 export default function Home() {
-  const [hero, setHero] = useState(null);
-  const [trending, setTrending] = useState([]);
-  const [popMovies, setPopMovies] = useState([]);
-  const [popTv, setPopTv] = useState([]);
+  // null = still loading that row
+  const [trending, setTrending] = useState(null);
+  const [popMovies, setPopMovies] = useState(null);
+  const [popTv, setPopTv] = useState(null);
   const [popAnime, setPopAnime] = useState([]);
-  const [topRated, setTopRated] = useState([]);
-  const [genreRows, setGenreRows] = useState([]);
+  const [topRated, setTopRated] = useState(null);
+  const [genreItems, setGenreItems] = useState({});
   const [continueItems, setContinueItems] = useState([]);
-  const [loading, setLoading] = useState(true);
 
+  // Every row loads on its own, so a slow request only delays its own row.
   useEffect(() => {
     let active = true;
-    (async () => {
-      setLoading(true);
-      try {
-        const [trend, pm, pt, tr, ...genreResults] = await Promise.all([
-          tmdbTrending("week"),
-          tmdbPopular("movie"),
-          tmdbPopular("tv"),
-          tmdbTopRated("movie"),
-          ...GENRE_ROWS.map((g) => tmdbByGenre(g.type, g.id)),
-        ]);
+    const load = (request, save) =>
+      request
+        .then((d) => active && save(d?.results || []))
+        .catch(() => active && save([]));
+
+    load(tmdbTrending("week"), (r) => setTrending(r.filter((i) => i.media_type !== "person")));
+    load(tmdbPopular("movie"), setPopMovies);
+    load(tmdbPopular("tv"), setPopTv);
+    load(tmdbTopRated("movie"), setTopRated);
+    GENRE_ROWS.forEach((g) =>
+      load(tmdbByGenre(g.type, g.id), (r) =>
+        setGenreItems((prev) => ({ ...prev, [g.label]: r.filter((i) => i.poster_path) }))
+      )
+    );
+
+    getContinueWatching()
+      .then((rows) => {
         if (!active) return;
-        const featured = (trend?.results || []).find((r) => r.backdrop_path) || (trend?.results || [])[0];
-        setHero(featured || null);
-        setTrending((trend?.results || []).filter((r) => r.media_type !== "person"));
-        setPopMovies(pm?.results || []);
-        setPopTv(pt?.results || []);
-        setTopRated(tr?.results || []);
-        setGenreRows(
-          GENRE_ROWS.map((g, i) => ({
-            ...g,
-            items: (genreResults[i]?.results || []).filter((r) => r.poster_path),
+        setContinueItems(
+          rows.map((r) => ({
+            id: r.tmdb_id,
+            media_type: r.media_type,
+            name: r.title,
+            poster_path: r.poster_path,
+            backdrop_path: r.backdrop_path,
+            season: r.season,
+            episode: r.episode,
           }))
         );
-        getContinueWatching()
-          .then((rows) => {
-            if (!active) return;
-            setContinueItems(
-              rows.map((r) => ({
-                id: r.tmdb_id,
-                media_type: r.media_type,
-                name: r.title,
-                poster_path: r.poster_path,
-                backdrop_path: r.backdrop_path,
-                season: r.season,
-                episode: r.episode,
-              }))
-            );
-          })
-          .catch(() => {});
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
   }, []);
+
+  const hero = trending?.find((r) => r.backdrop_path) || trending?.[0] || null;
 
   // Anime row loads on its own so a Jikan hiccup never breaks the home page.
   useEffect(() => {
@@ -98,7 +89,7 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-background">
       <Navbar />
-      <Hero item={hero} />
+      <Hero item={hero} loading={trending === null} />
 
       <div className="relative -mt-12 z-10 pb-page">
         {continueItems.length > 0 && (
@@ -139,13 +130,13 @@ export default function Home() {
           </section>
         )}
 
-        <MovieRow title="Trending Now" items={trending} loading={loading} />
-        <MovieRow title="Popular Movies" items={popMovies} loading={loading} />
-        <MovieRow title="Popular Series" items={popTv} loading={loading} />
+        <MovieRow title="Trending Now" items={trending || []} loading={trending === null} />
+        <MovieRow title="Popular Movies" items={popMovies || []} loading={popMovies === null} />
+        <MovieRow title="Popular Series" items={popTv || []} loading={popTv === null} />
         <MovieRow title="Popular Anime" items={popAnime} loading={false} />
-        <MovieRow title="Top Rated" items={topRated} loading={loading} />
-        {genreRows.map((g) => (
-          <MovieRow key={g.label} title={g.label} items={g.items} loading={loading} />
+        <MovieRow title="Top Rated" items={topRated || []} loading={topRated === null} />
+        {GENRE_ROWS.map((g) => (
+          <MovieRow key={g.label} title={g.label} items={genreItems[g.label] || []} loading={!genreItems[g.label]} />
         ))}
       </div>
     </div>
