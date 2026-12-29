@@ -4,8 +4,9 @@ import { Play, Star } from "lucide-react";
 import { backdropUrl } from "@/lib/tmdb";
 import { animeCardType } from "@/lib/anime";
 
-export default function Hero({ item }) {
-  if (!item) return null;
+export default function Hero({ item, loading }) {
+  // Hold the banner's space while loading, so the page does not jump.
+  if (!item) return loading ? <section className="h-[78vh] min-h-[520px] w-full bg-muted animate-pulse" /> : null;
   const type = animeCardType(item) || item.media_type || (item.first_air_date ? "tv" : "movie");
   const title = item.title || item.name;
   const year = (item.release_date || item.first_air_date || "").slice(0, 4);
@@ -13,9 +14,10 @@ export default function Hero({ item }) {
   return (
     <section className="relative h-[78vh] min-h-[520px] w-full overflow-hidden">
       <div className="absolute inset-0">
-        {backdropUrl(item.backdrop_path) && (
+        {item.backdrop_path && (
           <img
-            src={backdropUrl(item.backdrop_path, "original")}
+            src={backdropUrl(item.backdrop_path, "w1280")}
+            fetchpriority="high"
             alt={title}
             className="w-full h-full object-cover scale-105"
           />
