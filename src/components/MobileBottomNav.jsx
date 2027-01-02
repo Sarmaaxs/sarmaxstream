@@ -1,12 +1,11 @@
 import React from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Home, Search, Sparkles, Bookmark } from "lucide-react";
+import { Home, Search, Sparkles } from "lucide-react";
 
 const TABS = [
   { label: "Home", to: "/", icon: Home, match: (p) => p === "/" },
   { label: "Search", to: "/search", icon: Search, match: (p) => p.startsWith("/search") },
   { label: "Anime", to: "/anime", icon: Sparkles, match: (p) => p.startsWith("/anime") },
-  { label: "My List", to: "/watchlist", icon: Bookmark, match: (p) => p.startsWith("/watchlist") },
 ];
 
 export default function MobileBottomNav() {

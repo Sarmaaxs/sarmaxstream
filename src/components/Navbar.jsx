@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Bookmark } from "lucide-react";
 import SearchBox from "@/components/SearchBox";
 
 export default function Navbar() {
@@ -47,16 +46,6 @@ export default function Navbar() {
 
         <div className="hidden sm:block flex-1 max-w-md ml-auto">
           <SearchBox size="nav" initial={navQ} />
-        </div>
-
-        <div className="flex items-center gap-2 ml-auto sm:ml-2">
-          <Link
-            to="/watchlist"
-            className="flex items-center gap-2 h-10 px-3 rounded-full bg-white/5 border border-border/60 text-sm hover:bg-white/10 transition-colors"
-          >
-            <Bookmark className="w-4 h-4 text-primary" />
-            <span className="hidden sm:inline">My List</span>
-          </Link>
         </div>
       </div>
     </header>
