@@ -1,17 +1,11 @@
 import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Bookmark, LogIn, UserRound, Settings as SettingsIcon, Download as DownloadIcon } from "lucide-react";
-import { useDownloads } from "@/lib/downloadManager";
-import { supabase } from "@/api/supabaseClient";
+import { Bookmark } from "lucide-react";
 import SearchBox from "@/components/SearchBox";
 
 export default function Navbar() {
   const location = useLocation();
-  const dlJobs = useDownloads();
-  const dlActive = dlJobs.filter((j) => j.status === 'resolving' || j.status === 'downloading' || j.status === 'saving').length;
-  const dlFailed = dlJobs.filter((j) => j.status === 'error').length;
   const [scrolled, setScrolled] = useState(false);
-  const [authed, setAuthed] = useState(false);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -20,11 +14,6 @@ export default function Navbar() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setAuthed(!!data.session));
-  }, [location.pathname]);
-
-  // keep the top search field filled with what you searched for
   const navQ = location.pathname === "/search" ? new URLSearchParams(location.search).get("q") || "" : "";
 
   const links = [
@@ -62,56 +51,12 @@ export default function Navbar() {
 
         <div className="flex items-center gap-2 ml-auto sm:ml-2">
           <Link
-            to="/settings"
-            aria-label="Settings"
-            className="flex items-center justify-center h-10 w-10 rounded-full bg-white/5 border border-border/60 hover:bg-white/10 transition-colors"
+            to="/watchlist"
+            className="flex items-center gap-2 h-10 px-3 rounded-full bg-white/5 border border-border/60 text-sm hover:bg-white/10 transition-colors"
           >
-            <SettingsIcon className="w-4 h-4" />
+            <Bookmark className="w-4 h-4 text-primary" />
+            <span className="hidden sm:inline">My List</span>
           </Link>
-          <Link
-            to="/downloads"
-            aria-label="Downloads"
-            className="relative flex items-center justify-center h-10 w-10 rounded-full bg-white/5 border border-border/60 hover:bg-white/10 transition-colors"
-          >
-            <DownloadIcon className="w-4 h-4" />
-            {(dlActive > 0 || dlFailed > 0) && (
-              <span
-                className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] leading-[18px] text-center font-semibold ${
-                  dlFailed > 0 && dlActive === 0
-                    ? 'bg-red-500 text-white'
-                    : 'bg-primary text-primary-foreground'
-                }`}
-              >
-                {dlActive > 0 ? dlActive : dlFailed}
-              </span>
-            )}
-          </Link>
-          {authed ? (
-            <>
-              <Link
-                to="/watchlist"
-                className="hidden md:flex items-center gap-2 h-10 px-3 rounded-full bg-white/5 border border-border/60 text-sm hover:bg-white/10 transition-colors"
-              >
-                <Bookmark className="w-4 h-4 text-primary" />
-                <span>My List</span>
-              </Link>
-              <Link
-                to="/watchlist#account"
-                aria-label="Account"
-                className="flex items-center justify-center h-10 w-10 rounded-full bg-white/5 border border-border/60 hover:bg-white/10 transition-colors"
-              >
-                <UserRound className="w-4 h-4" />
-              </Link>
-            </>
-          ) : (
-            <Link
-              to="/login"
-              className="flex items-center gap-2 h-10 px-3 rounded-full bg-white/5 border border-border/60 text-sm hover:bg-white/10 transition-colors"
-            >
-              <LogIn className="w-4 h-4" />
-              <span className="hidden sm:inline">Sign in</span>
-            </Link>
-          )}
         </div>
       </div>
     </header>

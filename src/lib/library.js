@@ -1,13 +1,28 @@
-import { supabase } from "@/api/supabaseClient";
+import {
+  getDeviceId,
+  readJson,
+  writeJson,
+  bumpGenreScores,
+  HISTORY_KEY,
+  WATCHLIST_KEY,
+  MAX_HISTORY,
+  MAX_WATCHLIST,
+} from "@/lib/deviceMemory";
 
 export async function currentUser() {
-  const { data } = await supabase.auth.getSession();
-  return data.session?.user ?? null;
+  return { id: getDeviceId(), local: true };
 }
 
 export function normalizeMedia(item) {
   const mediaType = item.media_type || (item.first_air_date ? "tv" : "movie");
+  const genreIds = Array.isArray(item.genre_ids)
+    ? item.genre_ids
+    : Array.isArray(item.genres)
+    ? item.genres.map((g) => g?.id ?? g).filter(Boolean)
+    : [];
+
   return {
+    id: String(item.tmdb_id || item.id),
     tmdb_id: String(item.tmdb_id || item.id),
     media_type: mediaType,
     title: item.title || item.name || "Untitled",
@@ -16,75 +31,74 @@ export function normalizeMedia(item) {
     overview: item.overview || "",
     release_year: (item.release_date || item.first_air_date || "").slice(0, 4),
     rating: item.vote_average ? Math.round(item.vote_average * 10) / 10 : null,
+    genre_ids: genreIds,
+    updated_at: new Date().toISOString(),
   };
 }
 
 export async function getWatchlist() {
-  const me = await currentUser();
-  if (!me) return [];
-  const { data, error } = await supabase
-    .from("watchlist_items").select("*").order("updated_at", { ascending: false }).limit(100);
-  if (error) throw error;
-  return data;
+  getDeviceId();
+  return readJson(WATCHLIST_KEY, []);
 }
 
 export async function findWatchlistItem(tmdb_id, media_type) {
-  const me = await currentUser();
-  if (!me) return null;
-  const { data, error } = await supabase
-    .from("watchlist_items").select("*")
-    .eq("tmdb_id", String(tmdb_id)).eq("media_type", media_type).maybeSingle();
-  if (error) throw error;
-  return data;
+  const list = readJson(WATCHLIST_KEY, []);
+  return (
+    list.find(
+      (i) => String(i.tmdb_id) === String(tmdb_id) && i.media_type === media_type
+    ) || null
+  );
 }
 
 export async function toggleWatchlist(item) {
-  const me = await currentUser();
-  if (!me) throw new Error("Sign in to save titles");
   const media = normalizeMedia(item);
-  const existing = await findWatchlistItem(media.tmdb_id, media.media_type);
-  if (existing) {
-    const { error } = await supabase.from("watchlist_items").delete().eq("id", existing.id);
-    if (error) throw error;
+  const list = readJson(WATCHLIST_KEY, []);
+  const idx = list.findIndex(
+    (i) => i.tmdb_id === media.tmdb_id && i.media_type === media.media_type
+  );
+
+  if (idx >= 0) {
+    list.splice(idx, 1);
+    writeJson(WATCHLIST_KEY, list);
     return { saved: false };
   }
-  const { error } = await supabase.from("watchlist_items").insert({ ...media, user_id: me.id });
-  if (error) throw error;
+
+  const next = [media, ...list].slice(0, MAX_WATCHLIST);
+  writeJson(WATCHLIST_KEY, next);
+  bumpGenreScores({ ...media, genre_ids: media.genre_ids }, 2);
   return { saved: true };
 }
 
 export async function getContinueWatching() {
-  const me = await currentUser();
-  if (!me) return [];
-  const { data, error } = await supabase
-    .from("continue_watching").select("*").order("updated_at", { ascending: false }).limit(50);
-  if (error) throw error;
-  return data;
+  getDeviceId();
+  return readJson(HISTORY_KEY, []);
 }
 
 export async function recordContinueWatching(item, extra = {}) {
-  const me = await currentUser();
-  if (!me) return;
   const media = normalizeMedia(item);
-  const { error } = await supabase.from("continue_watching").upsert(
-    {
-      user_id: me.id,
-      tmdb_id: media.tmdb_id,
-      media_type: media.media_type,
-      title: media.title,
-      poster_path: media.poster_path,
-      backdrop_path: media.backdrop_path,
-      season: extra.season ?? null,
-      episode: extra.episode ?? null,
-      position: extra.position ?? 0,
-      duration: extra.duration ?? 0,
-    },
-    { onConflict: "user_id,tmdb_id,media_type" }
+  const history = readJson(HISTORY_KEY, []);
+  const filtered = history.filter(
+    (i) => !(i.tmdb_id === media.tmdb_id && i.media_type === media.media_type)
   );
-  if (error) throw error;
+
+  const entry = {
+    ...media,
+    season: extra.season ?? null,
+    episode: extra.episode ?? null,
+    position: extra.position ?? 0,
+    duration: extra.duration ?? 0,
+    updated_at: new Date().toISOString(),
+  };
+
+  writeJson(HISTORY_KEY, [entry, ...filtered].slice(0, MAX_HISTORY));
+  // Watching counts more strongly than saving in the recommendation engine
+  bumpGenreScores({ ...media, genre_ids: media.genre_ids }, 3);
 }
 
 export async function removeContinueWatching(id) {
-  const { error } = await supabase.from("continue_watching").delete().eq("id", id);
-  if (error) throw error;
+  const history = readJson(HISTORY_KEY, []);
+  writeJson(
+    HISTORY_KEY,
+    history.filter((i) => String(i.id) !== String(id) && String(i.tmdb_id) !== String(id))
+  );
 }

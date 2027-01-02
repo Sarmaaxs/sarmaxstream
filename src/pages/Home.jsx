@@ -7,10 +7,12 @@ import {
   tmdbPopular,
   tmdbTopRated,
   tmdbByGenre,
+  tmdbDetails,
   backdropUrl,
 } from "@/lib/tmdb";
 import { animeList } from "@/lib/anime";
 import { getContinueWatching } from "@/lib/library";
+import { getTopGenres } from "@/lib/deviceMemory";
 import { Link } from "react-router-dom";
 import { Play } from "lucide-react";
 
@@ -24,7 +26,6 @@ const GENRE_ROWS = [
 ];
 
 export default function Home() {
-  // null = still loading that row
   const [trending, setTrending] = useState(null);
   const [popMovies, setPopMovies] = useState(null);
   const [popTv, setPopTv] = useState(null);
@@ -32,8 +33,9 @@ export default function Home() {
   const [topRated, setTopRated] = useState(null);
   const [genreItems, setGenreItems] = useState({});
   const [continueItems, setContinueItems] = useState([]);
+  const [becauseYouWatched, setBecauseYouWatched] = useState({ title: "", items: [] });
+  const [recommended, setRecommended] = useState([]);
 
-  // Every row loads on its own, so a slow request only delays its own row.
   useEffect(() => {
     let active = true;
     const load = (request, save) =>
@@ -51,9 +53,11 @@ export default function Home() {
       )
     );
 
+    // Load local watch history + build personalized recommendations
     getContinueWatching()
-      .then((rows) => {
-        if (!active) return;
+      .then(async (rows) => {
+        if (!active || !rows.length) return;
+
         setContinueItems(
           rows.map((r) => ({
             id: r.tmdb_id,
@@ -65,6 +69,45 @@ export default function Home() {
             episode: r.episode,
           }))
         );
+
+        const watchedIds = new Set(rows.map((r) => String(r.tmdb_id)));
+
+        // 1) "Because You Watched [last title]" using TMDB similar
+        const last = rows.find((r) => r.media_type === "movie" || r.media_type === "tv");
+        if (last) {
+          tmdbDetails(last.media_type, last.tmdb_id)
+            .then((d) => {
+              if (!active) return;
+              const sim = (d?.similar?.results || [])
+                .filter((i) => i.poster_path && !watchedIds.has(String(i.id)))
+                .slice(0, 16)
+                .map((i) => ({ ...i, media_type: last.media_type }));
+              if (sim.length) setBecauseYouWatched({ title: last.title, items: sim });
+            })
+            .catch(() => {});
+        }
+
+        // 2) "Recommended For You" from the user's top-scoring genres on this device
+        const topGenres = getTopGenres(2);
+        if (topGenres.length) {
+          const results = await Promise.allSettled(
+            topGenres.map((g) => tmdbByGenre(g.type, g.id))
+          );
+          if (!active) return;
+          const seen = new Set(watchedIds);
+          const merged = [];
+          results.forEach((res, idx) => {
+            if (res.status !== "fulfilled") return;
+            const gType = topGenres[idx].type;
+            for (const item of res.value?.results || []) {
+              const key = String(item.id);
+              if (!item.poster_path || seen.has(key)) continue;
+              seen.add(key);
+              merged.push({ ...item, media_type: gType });
+            }
+          });
+          setRecommended(merged.sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0)).slice(0, 18));
+        }
       })
       .catch(() => {});
 
@@ -75,7 +118,6 @@ export default function Home() {
 
   const hero = trending?.find((r) => r.backdrop_path) || trending?.[0] || null;
 
-  // Anime row loads on its own so a Jikan hiccup never breaks the home page.
   useEffect(() => {
     let active = true;
     animeList("popular")
@@ -128,6 +170,22 @@ export default function Home() {
               ))}
             </div>
           </section>
+        )}
+
+        {becauseYouWatched.items.length > 0 && (
+          <MovieRow
+            title={`Because You Watched ${becauseYouWatched.title}`}
+            items={becauseYouWatched.items}
+            loading={false}
+          />
+        )}
+
+        {recommended.length > 0 && (
+          <MovieRow
+            title="Recommended For You"
+            items={recommended}
+            loading={false}
+          />
         )}
 
         <MovieRow title="Trending Now" items={trending || []} loading={trending === null} />

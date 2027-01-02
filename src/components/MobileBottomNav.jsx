@@ -1,20 +1,16 @@
 import React from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Home, Search, Download, Settings, Bookmark } from "lucide-react";
+import { Home, Search, Sparkles, Bookmark } from "lucide-react";
 
 const TABS = [
   { label: "Home", to: "/", icon: Home, match: (p) => p === "/" },
   { label: "Search", to: "/search", icon: Search, match: (p) => p.startsWith("/search") },
-  { label: "Downloads", to: "/downloads", icon: Download, match: (p) => p.startsWith("/downloads") },
+  { label: "Anime", to: "/anime", icon: Sparkles, match: (p) => p.startsWith("/anime") },
   { label: "My List", to: "/watchlist", icon: Bookmark, match: (p) => p.startsWith("/watchlist") },
-  { label: "Settings", to: "/settings", icon: Settings, match: (p) => p.startsWith("/settings") },
 ];
-
-const HIDDEN_ON = ["/login", "/register", "/forgot-password", "/reset-password"];
 
 export default function MobileBottomNav() {
   const { pathname } = useLocation();
-  if (HIDDEN_ON.includes(pathname)) return null;
 
   return (
     <nav
