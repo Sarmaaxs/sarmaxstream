@@ -17,16 +17,24 @@ import { isNative } from "@/lib/native";
 const VL =
   "primaryColor=e5484d&secondaryColor=a2a2a2&iconColor=ffffff&title=true&poster=true&autoplay=true";
 
-const getEmbedUrl = (tv, id, s, e) =>
-  tv
-    ? `https://vidcore.to/tv/${id}/${s}/${e}?theme=3399ff`
-    : `https://vidlink.pro/movie/${id}?${VL}&icons=vid&player=default`;
+const getEmbedUrl = (mediaType, id, s, e, subOrDub = "sub") => {
+  if (mediaType === "anime") {
+    const audio = subOrDub === "dub" ? "dub" : "sub";
+    return `https://vidlink.pro/anime/${id}/${e}/${audio}?${VL}&fallback=true`;
+  }
+  if (mediaType === "tv") {
+    return `https://vidcore.to/tv/${id}/${s}/${e}?theme=3399ff`;
+  }
+  return `https://vidlink.pro/movie/${id}?${VL}&icons=vid&player=default`;
+};
 
 export default function VideoPlayer({
   open,
   onClose,
   mediaType,
   tmdbId,
+  malId,
+  subOrDub = "sub",
   title,
   poster,
   backdrop,
@@ -43,12 +51,16 @@ export default function VideoPlayer({
   onEpisodeChange,
 }) {
   const navigate = useNavigate();
-  const tv = mediaType === "tv";
+  const isAnime = mediaType === "anime";
+  const isTv = mediaType === "tv";
+  const tv = isTv || isAnime;
   const s = Number(season) > 0 ? Number(season) : 1;
   const e = Number(episode) > 0 ? Number(episode) : 1;
+
+  const rawId = isAnime ? malId ?? tmdbId : tmdbId;
   const hasId =
-    tmdbId !== undefined && tmdbId !== null && String(tmdbId).trim() !== "";
-  const id = hasId ? encodeURIComponent(String(tmdbId).trim()) : "";
+    rawId !== undefined && rawId !== null && String(rawId).trim() !== "";
+  const id = hasId ? encodeURIComponent(String(rawId).trim()) : "";
 
   const resetTimerRef = useRef(null);
   const mountedRef = useRef(true);
@@ -73,14 +85,18 @@ export default function VideoPlayer({
     }, ms);
   };
 
-  const src = hasId ? getEmbedUrl(tv, id, s, e) : "";
+  const src = hasId ? getEmbedUrl(mediaType, id, s, e, subOrDub) : "";
   const [loading, setLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [torrentState, setTorrentState] = useState("idle");
   const [torrentJob, setTorrentJob] = useState(null);
 
-  const contentKey = tv ? `tv:${tmdbId}:${s}:${e}` : `movie:${tmdbId}`;
+  const contentKey = isAnime
+    ? `anime:${rawId}:${e}`
+    : isTv
+      ? `tv:${rawId}:${s}:${e}`
+      : `movie:${rawId}`;
 
   const retry = () => {
     setHasError(false);
@@ -260,7 +276,7 @@ export default function VideoPlayer({
     if (!open || !hasId) return;
     recordContinueWatching(
       {
-        id: tmdbId,
+        id: rawId,
         title,
         poster_path: poster,
         backdrop_path: backdrop,
@@ -268,7 +284,7 @@ export default function VideoPlayer({
       },
       { season: s, episode: e }
     ).catch(() => {});
-  }, [open, hasId, tmdbId, mediaType, title, poster, backdrop, s, e]);
+  }, [open, hasId, rawId, mediaType, title, poster, backdrop, s, e]);
 
   // Lock background scroll while player is open
   useEffect(() => {
@@ -329,7 +345,7 @@ export default function VideoPlayer({
     navigate(`/title/${it._type}/${it.id}`, { state: { autoplay: true } });
   };
 
-  const sameSeason = pageSeason === s;
+  const sameSeason = isAnime || pageSeason === s;
   const lastEp =
     sameSeason && episodes.length
       ? episodes[episodes.length - 1].episode_number
@@ -363,7 +379,7 @@ export default function VideoPlayer({
     <section>
       <div className="flex items-center justify-between gap-3 mb-3">
         <h2 className="font-display font-bold text-lg">Episodes</h2>
-        {seasons.length > 1 && (
+        {!isAnime && seasons.length > 1 && (
           <select
             value={pageSeason}
             onChange={(ev) =>
@@ -514,10 +530,14 @@ export default function VideoPlayer({
         </button>
         <div className="min-w-0 text-sm">
           <div className="font-semibold truncate">{title}</div>
-          {tv && (
-            <div className="text-xs text-muted-foreground">
-              Season {s} • Episode {e}
-            </div>
+          {isAnime ? (
+            <div className="text-xs text-muted-foreground">Episode {e}</div>
+          ) : (
+            isTv && (
+              <div className="text-xs text-muted-foreground">
+                Season {s} • Episode {e}
+              </div>
+            )
           )}
         </div>
       </div>
@@ -553,7 +573,7 @@ export default function VideoPlayer({
               <iframe
                 key={`${src}-${reloadKey}`}
                 src={src}
-                title={tv ? "VidCore player" : title}
+                title={isTv ? "VidCore player" : title}
                 width="100%"
                 style={{ aspectRatio: "16 / 9", border: 0 }}
                 allow="autoplay; fullscreen; picture-in-picture"
@@ -621,7 +641,7 @@ export default function VideoPlayer({
               )}
               {year && <span>{year}</span>}
               <span className="uppercase text-xs tracking-wide">
-                {tv ? "Series" : "Movie"}
+                {isAnime ? "Anime" : isTv ? "Series" : "Movie"}
               </span>
             </div>
             {overview && (
