@@ -3,8 +3,8 @@
 //
 //  - LISTS + SEARCH ........ TMDB (same API your movies use)
 //  - MAL id, details, episodes, related, recommendations ... AniList (free, no key)
-//  - PLAYBACK .............. YOUR source, which needs a MyAnimeList (MAL) id:
-//        https://vidlink.pro/anime/{MALid}/{number}/{sub|dub}
+//  - PLAYBACK .............. VidLink, which needs a MyAnimeList (MAL) id:
+//        https://vidlink.pro/anime/{MALid}/{number}/{sub|dub}?fallback=true
 //
 // AniList returns the MAL id as `idMal`, so all the /title/anime/:id links keep
 // using MAL ids exactly like before.
@@ -12,40 +12,24 @@
 
 import { tmdb } from "@/lib/tmdb";
 
-// >>> Change these if your sources change <<<
 export const ANIME_STREAM_BASE = "https://vidlink.pro/anime";
-export const AUDIO_OPTIONS = ["sub", "dub"]; // exact values your sources expect
+export const AUDIO_OPTIONS = ["sub", "dub"];
 
-// Video servers. All take a MyAnimeList id. The player has buttons to switch between
-// them (if one says "couldn't find episode", another usually has it).
-// Add / remove / reorder here. The first one is the default.
 export const ANIME_SOURCES = [
   {
-    id: "megaplay",
-    label: "Server 1",
-    url: (mal, ep, a) => `https://megaplay.buzz/stream/mal/${mal}/${ep}/${a}`,
-  },
-  {
-    id: "vidhawk-flow",
-    label: "Server 2",
-    url: (mal, ep, a) => `https://vidhawk.buzz/embed/mal/${mal}/${ep}/${a}?server=flow`,
-  },
-  {
-    id: "vidhawk-zuri",
-    label: "Server 3",
-    url: (mal, ep, a) => `https://vidhawk.buzz/embed/mal/${mal}/${ep}/${a}?server=zuri`,
-  },
-  {
     id: "vidlink",
-    label: "Server 4",
-    url: (mal, ep, a) => `${ANIME_STREAM_BASE}/${mal}/${ep}/${a}`,
+    label: "VidLink",
+    url: (mal, ep, a) => `${ANIME_STREAM_BASE}/${mal}/${ep}/${a}?fallback=true`,
   },
 ];
 
-export function animeStreamUrl(malId, episode = 1, audio = "sub", sourceId) {
+export function animeStreamUrl(malId, episode = 1, audio = "sub") {
   const a = AUDIO_OPTIONS.includes(audio) ? audio : AUDIO_OPTIONS[0];
-  const src = ANIME_SOURCES.find((s) => s.id === sourceId) || ANIME_SOURCES[0];
-  return src.url(encodeURIComponent(malId), encodeURIComponent(episode), a);
+  return ANIME_SOURCES[0].url(
+    encodeURIComponent(malId),
+    encodeURIComponent(episode),
+    a
+  );
 }
 
 // ------------------------- TMDB anime detection ----------------------------
