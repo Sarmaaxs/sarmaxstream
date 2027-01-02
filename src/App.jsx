@@ -7,7 +7,6 @@ import PageNotFound from './lib/PageNotFound';
 import { AuthProvider, useAuth } from '@/lib/AuthContext';
 import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 import ScrollToTop from './components/ScrollToTop';
-import RouteMemory from '@/components/RouteMemory';
 import AuthReturnHandler from '@/components/AuthReturnHandler';
 import CookieBanner, { useConsent } from '@/components/CookieBanner';
 import NativeBackButton from '@/components/NativeBackButton';
@@ -132,7 +131,6 @@ function App() {
         <QueryClientProvider client={queryClientInstance}>
           <Router>
             <ScrollToTop />
-            <RouteMemory />
             <AuthReturnHandler />
             <CookieBanner />
             <NativeBackButton />
