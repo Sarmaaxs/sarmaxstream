@@ -10,12 +10,10 @@ import {
   Play,
   Download,
 } from "lucide-react";
-import { useAutoServer } from "@/lib/useAutoServer";
 import { recordContinueWatching } from "@/lib/library";
 import { imageUrl } from "@/lib/tmdb";
 import { isNative } from "@/lib/native";
 
-const SERVER_KEY = "sarmaxstream:movie-server";
 const VL =
   "primaryColor=e5484d&secondaryColor=a2a2a2&iconColor=ffffff&title=true&poster=true&autoplay=true";
 const VC = "autoPlay=true&title=true&poster=true&theme=e5484d";
@@ -23,50 +21,10 @@ const VIDCORE_BASE =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_VIDCORE_URL) ||
   "https://vidcore.io";
 
-const SERVERS = [
-  {
-    id: "vl1",
-    label: "Server 1",
-    url: (tv, id, s, e) =>
-      tv
-        ? `https://vidlink.pro/tv/${id}/${s}/${e}?${VL}&icons=vid&player=default&nextbutton=true`
-        : `https://vidlink.pro/movie/${id}?${VL}&icons=vid&player=default`,
-  },
-  {
-    id: "vl2",
-    label: "Server 2",
-    url: (tv, id, s, e) =>
-      tv
-        ? `https://vidlink.pro/tv/${id}/${s}/${e}?${VL}&player=jw&nextbutton=true`
-        : `https://vidlink.pro/movie/${id}?${VL}&player=jw`,
-  },
-  {
-    id: "vs1",
-    label: "Server 3",
-    url: (tv, id, s, e) =>
-      tv
-        ? `https://vidsrc.to/embed/tv/${id}/${s}/${e}`
-        : `https://vidsrc.to/embed/movie/${id}`,
-  },
-  {
-    id: "vs2",
-    label: "Server 4",
-    url: (tv, id, s, e) =>
-      tv
-        ? `https://vidsrc.xyz/embed/tv?tmdb=${id}&season=${s}&episode=${e}`
-        : `https://vidsrc.xyz/embed/movie?tmdb=${id}`,
-  },
-  {
-    id: "vc1",
-    label: "Server 5",
-    url: (tv, id, s, e) =>
-      tv
-        ? `${VIDCORE_BASE}/embed/tv/${id}/${s}/${e}?${VC}`
-        : `${VIDCORE_BASE}/movie/${id}?${VC}`,
-  },
-];
-
-const SERVER_IDS = SERVERS.map((x) => x.id);
+const getEmbedUrl = (tv, id, s, e) =>
+  tv
+    ? `${VIDCORE_BASE}/embed/tv/${id}/${s}/${e}?${VC}`
+    : `https://vidlink.pro/movie/${id}?${VL}&icons=vid&player=default`;
 
 export default function VideoPlayer({
   open,
@@ -92,7 +50,8 @@ export default function VideoPlayer({
   const tv = mediaType === "tv";
   const s = Number(season) > 0 ? Number(season) : 1;
   const e = Number(episode) > 0 ? Number(episode) : 1;
-  const hasId = tmdbId !== undefined && tmdbId !== null && String(tmdbId).trim() !== "";
+  const hasId =
+    tmdbId !== undefined && tmdbId !== null && String(tmdbId).trim() !== "";
   const id = hasId ? encodeURIComponent(String(tmdbId).trim()) : "";
 
   const resetTimerRef = useRef(null);
@@ -118,28 +77,29 @@ export default function VideoPlayer({
     }, ms);
   };
 
-  const { index, onLoad, failedAll, retry, switchServer } = useAutoServer({
-    ids: SERVER_IDS,
-    storageKey: SERVER_KEY,
-    remember: false, // always start on Server 1
-    resetKey: `${tmdbId}|${mediaType}|${s}|${e}|${open}`,
-    getSrc: (i) => (hasId ? SERVERS[i].url(tv, id, s, e) : ""),
-  });
-
-  const safeIndex = index >= 0 && index < SERVERS.length ? index : 0;
-  const src = hasId ? SERVERS[safeIndex].url(tv, id, s, e) : "";
+  const src = hasId ? getEmbedUrl(tv, id, s, e) : "";
   const [loading, setLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [torrentState, setTorrentState] = useState("idle");
   const [torrentJob, setTorrentJob] = useState(null);
 
   const contentKey = tv ? `tv:${tmdbId}:${s}:${e}` : `movie:${tmdbId}`;
 
-  // Reset spinner when the movie, episode, or server changes
+  const retry = () => {
+    setHasError(false);
+    setLoading(true);
+    setReloadKey((k) => k + 1);
+  };
+
+  // Reset spinner and error state when the movie, episode, or open state changes
   useEffect(() => {
     if (!open || !hasId) {
       setLoading(false);
+      setHasError(false);
       return;
     }
+    setHasError(false);
     setLoading(true);
   }, [open, hasId, src]);
 
@@ -417,11 +377,7 @@ export default function VideoPlayer({
             className="h-9 rounded-full bg-white/5 border border-border/60 px-3 text-sm"
           >
             {seasons.map((x) => (
-              <option
-                key={x.id}
-                value={x.season_number}
-                className="bg-card"
-              >
+              <option key={x.id} value={x.season_number} className="bg-card">
                 {x.name || `Season ${x.season_number}`}
               </option>
             ))}
@@ -574,14 +530,14 @@ export default function VideoPlayer({
         {/* left: player + info */}
         <div className="min-w-0">
           <div className="relative w-full aspect-video bg-black sm:rounded-xl overflow-hidden">
-            {loading && !failedAll && (
+            {loading && !hasError && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted-foreground pointer-events-none">
                 <Loader2 className="w-8 h-8 animate-spin text-primary" />
                 <span className="text-sm">Loading stream...</span>
               </div>
             )}
 
-            {!hasId || failedAll ? (
+            {!hasId || hasError ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6">
                 <span className="text-sm text-muted-foreground">
                   {hasId
@@ -599,7 +555,7 @@ export default function VideoPlayer({
               </div>
             ) : (
               <iframe
-                key={src}
+                key={`${src}-${reloadKey}`}
                 src={src}
                 title={title}
                 allowFullScreen
@@ -607,13 +563,10 @@ export default function VideoPlayer({
                 allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                 className="absolute inset-0 w-full h-full"
                 style={{ border: 0 }}
-                onLoad={() => {
-                  setLoading(false);
-                  onLoad();
-                }}
+                onLoad={() => setLoading(false)}
                 onError={() => {
                   setLoading(false);
-                  switchServer();
+                  setHasError(true);
                 }}
               />
             )}
