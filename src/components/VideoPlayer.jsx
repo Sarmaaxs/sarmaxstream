@@ -16,14 +16,10 @@ import { isNative } from "@/lib/native";
 
 const VL =
   "primaryColor=e5484d&secondaryColor=a2a2a2&iconColor=ffffff&title=true&poster=true&autoplay=true";
-const VC = "autoPlay=true&title=true&poster=true&theme=e5484d";
-const VIDCORE_BASE =
-  (typeof import.meta !== "undefined" && import.meta.env?.VITE_VIDCORE_URL) ||
-  "https://vidcore.io";
 
 const getEmbedUrl = (tv, id, s, e) =>
   tv
-    ? `${VIDCORE_BASE}/embed/tv/${id}/${s}/${e}?${VC}`
+    ? `https://vidcore.to/tv/${id}/${s}/${e}?theme=3399ff`
     : `https://vidlink.pro/movie/${id}?${VL}&icons=vid&player=default`;
 
 export default function VideoPlayer({
@@ -557,12 +553,13 @@ export default function VideoPlayer({
               <iframe
                 key={`${src}-${reloadKey}`}
                 src={src}
-                title={title}
+                title={tv ? "VidCore player" : title}
+                width="100%"
+                style={{ aspectRatio: "16 / 9", border: 0 }}
+                allow="autoplay; fullscreen; picture-in-picture"
                 allowFullScreen
                 referrerPolicy="strict-origin-when-cross-origin"
-                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                 className="absolute inset-0 w-full h-full"
-                style={{ border: 0 }}
                 onLoad={() => setLoading(false)}
                 onError={() => {
                   setLoading(false);
