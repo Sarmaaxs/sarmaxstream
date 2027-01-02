@@ -1,8 +1,6 @@
 import { cachedJson } from "@/lib/cache";
 const IMG_BASE = "https://image.tmdb.org/t/p";
 
-// Anime posters come from MyAnimeList as full URLs (https://...), so pass
-// those through untouched. TMDB paths (/abc.jpg) get the TMDB base added.
 const isAbsolute = (p) => /^https?:\/\//i.test(p);
 
 export function imageUrl(path, size = "w500") {
@@ -17,14 +15,26 @@ export function backdropUrl(path, size = "original") {
   return `${IMG_BASE}/${size}${path}`;
 }
 
-// Proxy a TMDB v3 endpoint through the Railway API (keeps the token server-side).
-// path: e.g. "trending/movie/week", "movie/550", "search/multi", "genre/movie/list"
-const API = import.meta.env.VITE_API_URL;
+// Use VITE_API_URL if set (Railway), otherwise fall back to same-origin /api (Vercel)
+const API_BASE = (import.meta.env.VITE_API_URL || "/api").replace(/\/+$/, "");
+
 export async function tmdb(path, params = {}) {
-  const body = JSON.stringify({ path, params });
-  const res = await cachedJson(`${API}/tmdb`, { method: "POST", headers: { "Content-Type": "application/json" }, body }, 15 * 60 * 1000);
-  if (!res || res.error) throw new Error((res && res.error) || "Request failed");
-  return res.data;
+  const isExternal = /^https?:\/\//i.test(API_BASE);
+  const body = isExternal
+    ? JSON.stringify({ path, params }) // Railway format
+    : JSON.stringify({ path, ...params }); // Vercel api/tmdb.js flat format
+
+  const res = await cachedJson(
+    `${API_BASE}/tmdb`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body },
+    15 * 60 * 1000
+  );
+
+  if (!res || res.error) {
+    throw new Error((res && res.error) || "Request failed");
+  }
+  // Support both { data: ... } (Railway) and raw TMDB JSON (Vercel)
+  return res.data !== undefined ? res.data : res;
 }
 
 export async function tmdbTrending(window = "week") {
