@@ -5,7 +5,6 @@ import { queryClientInstance } from '@/lib/query-client';
 import { BrowserRouter as Router, Route, Routes, Navigate } from 'react-router-dom';
 import PageNotFound from './lib/PageNotFound';
 import ScrollToTop from './components/ScrollToTop';
-import RouteMemory from '@/components/RouteMemory';
 import CookieBanner, { useConsent } from '@/components/CookieBanner';
 import NativeBackButton from '@/components/NativeBackButton';
 import OfflineBanner from '@/components/OfflineBanner';
@@ -97,7 +96,6 @@ function App() {
       <QueryClientProvider client={queryClientInstance}>
         <Router>
           <ScrollToTop />
-          <RouteMemory />
           <CookieBanner />
           <NativeBackButton />
           <OfflineBanner />
