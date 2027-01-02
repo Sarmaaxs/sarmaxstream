@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useParams, Link, useLocation, useNavigate } from "react-router-dom";
-import { Play, Star, Clock, Calendar, Download, Loader2 } from "lucide-react";
+import { Play, Star, Clock, Calendar, Send, Loader2 } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import BackButton from "@/components/BackButton";
 import WatchlistButton from "@/components/WatchlistButton";
@@ -310,15 +310,15 @@ export default function TitleDetail() {
                   backdrop_path: data.backdrop_path,
                 }}
               />
-              <button
-                type="button"
-                onClick={() => openQualityChoice()}
-                disabled={starting}
-                className="flex items-center gap-2 h-12 px-6 rounded-full bg-emerald-500/15 text-emerald-300 font-semibold border border-emerald-500/40 hover:bg-emerald-500/25 transition disabled:opacity-60"
+              <a
+                href="https://t.me/sarmaxstream"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 h-12 px-6 rounded-full bg-sky-500/15 text-sky-300 font-semibold border border-sky-500/40 hover:bg-sky-500/25 transition"
               >
-                {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                <span>Download</span>
-              </button>
+                <Send className="w-4 h-4" />
+                <span>Join Telegram</span>
+              </a>
               <ShareButton title={title} />
             </div>
 
@@ -397,14 +397,6 @@ export default function TitleDetail() {
                           {ep.air_date && <div className="text-xs text-muted-foreground mb-1">{ep.air_date}</div>}
                           <p className="text-sm text-muted-foreground line-clamp-2">{ep.overview}</p>
                         </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openQualityChoice(season, ep.episode_number, epLabel, epKey)}
-                        aria-label={`Download ${epLabel}`}
-                        className="shrink-0 w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 border border-border/60 flex items-center justify-center text-foreground transition"
-                      >
-                        <Download className="w-4 h-4" />
                       </button>
                     </div>
                   );
