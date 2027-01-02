@@ -1,12 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Loader2, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
 import { recordContinueWatching } from "@/lib/library";
-import { AUDIO_OPTIONS, ANIME_SOURCES } from "@/lib/anime";
-import { useAutoServer } from "@/lib/useAutoServer";
-
-const SERVER_KEY = "sarmaxstream:anime-server";
-
-const SOURCE_IDS = ANIME_SOURCES.map((x) => x.id);
+import { AUDIO_OPTIONS, animeStreamUrl } from "@/lib/anime";
 
 // Small Sub / Dub switch, used here and on the anime detail page.
 export function AudioToggle({ value, onChange, className = "" }) {
@@ -49,22 +44,24 @@ export default function AnimePlayer({
   onEpisodeChange,
 }) {
   const [loading, setLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const a = AUDIO_OPTIONS.includes(audio) ? audio : AUDIO_OPTIONS[0];
-  const urlFor = (i) => ANIME_SOURCES[i].url(encodeURIComponent(malId), encodeURIComponent(episode), a);
-  // If a server is down or never loads, the next one is tried automatically.
-  const { index, onLoad, failedAll, retry } = useAutoServer({
-    ids: SOURCE_IDS,
-    storageKey: SERVER_KEY,
-    remember: false, // always start on the first server
-    resetKey: `${malId}|${episode}|${a}|${open}`,
-    getSrc: urlFor,
-  });
-  const src = urlFor(index);
+  const src = animeStreamUrl(malId, episode, a);
+
+  const retry = () => {
+    setHasError(false);
+    setLoading(true);
+    setReloadKey((k) => k + 1);
+  };
 
   // Show the spinner again whenever the episode / audio changes.
   useEffect(() => {
-    if (open) setLoading(true);
+    if (open) {
+      setHasError(false);
+      setLoading(true);
+    }
   }, [open, src]);
 
   // Save progress for "Continue Watching".
@@ -111,29 +108,38 @@ export default function AnimePlayer({
       </div>
 
       <div className="relative flex-1 w-full bg-black">
-        {loading && !failedAll && (
+        {loading && !hasError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted-foreground">
             <Loader2 className="w-8 h-8 animate-spin text-primary" />
             <span className="text-sm">Loading stream…</span>
           </div>
         )}
-        {failedAll ? (
+        {hasError ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6">
             <span className="text-sm text-muted-foreground">Couldn't load this episode right now.</span>
-            <button onClick={retry} className="h-9 px-5 rounded-full bg-primary text-primary-foreground text-xs font-semibold hover:brightness-110 transition">Try again</button>
+            <button
+              onClick={retry}
+              className="h-9 px-5 rounded-full bg-primary text-primary-foreground text-xs font-semibold hover:brightness-110 transition"
+            >
+              Try again
+            </button>
           </div>
         ) : (
-        <iframe
-          key={src}
-          src={src}
-          title={`${title} episode ${episode}`}
-          allowFullScreen
-          referrerPolicy="origin"
-          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-          className="w-full h-full"
-          style={{ border: 0 }}
-          onLoad={() => { setLoading(false); onLoad(); }}
-        />
+          <iframe
+            key={`${src}-${reloadKey}`}
+            src={src}
+            title={`${title} episode ${episode}`}
+            allowFullScreen
+            referrerPolicy="strict-origin-when-cross-origin"
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+            className="w-full h-full"
+            style={{ border: 0 }}
+            onLoad={() => setLoading(false)}
+            onError={() => {
+              setLoading(false);
+              setHasError(true);
+            }}
+          />
         )}
       </div>
 
