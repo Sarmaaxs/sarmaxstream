@@ -1,7 +1,7 @@
 {
   "name": "Sarmaxstream",
   "short_name": "Sarmaxstream",
-  "description": "Stream music with lyrics, movies, TV shows, anime and books.",
+  "description": "Discover and stream movies, TV shows, and anime across devices.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

@@ -6,14 +6,24 @@ import { toast } from "@/components/ui/use-toast";
 export default function ShareButton({ title, text, className = "" }) {
   const share = async () => {
     const url = window.location.href;
-    const message = [text || title, url].filter(Boolean).join("\n");
+    const label = text || (title ? `Check out "${title}" on Sarmaxstream` : "Check out Sarmaxstream");
+    const message = `${label}\n${url}`;
     try {
-      if (window.SxNative && window.SxNative.share) { window.SxNative.share(message); return; }
-      if (navigator.share) { await navigator.share({ title, text: text || title, url }); return; }
-      await navigator.clipboard.writeText(url);
+      if (window.SxNative && window.SxNative.share) {
+        window.SxNative.share(message);
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ title: title || "Sarmaxstream", text: label, url });
+        return;
+      }
+      await navigator.clipboard.writeText(message);
       toast({ title: "Link copied" });
-    } catch { /* cancelled */ }
+    } catch {
+      /* cancelled */
+    }
   };
+
   return (
     <button
       onClick={share}

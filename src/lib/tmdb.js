@@ -52,7 +52,8 @@ export async function tmdbSearch(query, page = 1) {
 }
 
 export async function tmdbDetails(type, id) {
-  return tmdb(`${type}/${id}`, { append_to_response: "videos,similar,credits" });
+  const append = type === "movie" ? "videos,similar,credits,release_dates" : "videos,similar,credits";
+  return tmdb(`${type}/${id}`, { append_to_response: append });
 }
 
 export async function tmdbSeason(tvId, seasonNumber) {

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://sarmaxstreams.vercel.app/sitemap.xml
+Sitemap: https://sarmaxs.dpdns.org/sitemap.xml
