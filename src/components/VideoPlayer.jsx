@@ -8,7 +8,6 @@ import {
   SkipForward,
   Star,
   Play,
-  RefreshCw,
   Download,
 } from "lucide-react";
 import { useAutoServer } from "@/lib/useAutoServer";
@@ -122,6 +121,7 @@ export default function VideoPlayer({
   const { index, onLoad, failedAll, retry, switchServer } = useAutoServer({
     ids: SERVER_IDS,
     storageKey: SERVER_KEY,
+    remember: false, // always start on Server 1
     resetKey: `${tmdbId}|${mediaType}|${s}|${e}|${open}`,
     getSrc: (i) => (hasId ? SERVERS[i].url(tv, id, s, e) : ""),
   });
@@ -655,16 +655,6 @@ export default function VideoPlayer({
                 </button>
               </>
             )}
-          </div>
-
-          <div className="px-3 sm:px-0 pt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-            <button
-              onClick={switchServer}
-              className="flex items-center gap-1 hover:text-foreground transition"
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> Not playing? Try another
-              server (now: Server {safeIndex + 1})
-            </button>
           </div>
 
           {/* info */}

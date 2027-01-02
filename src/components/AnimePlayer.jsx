@@ -56,6 +56,7 @@ export default function AnimePlayer({
   const { index, onLoad, failedAll, retry } = useAutoServer({
     ids: SOURCE_IDS,
     storageKey: SERVER_KEY,
+    remember: false, // always start on the first server
     resetKey: `${malId}|${episode}|${a}|${open}`,
     getSrc: urlFor,
   });

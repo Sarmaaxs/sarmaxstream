@@ -16,11 +16,11 @@ const readStart = (ids, storageKey) => {
   }
 };
 
-export function useAutoServer({ ids, storageKey, resetKey, getSrc }) {
+export function useAutoServer({ ids, storageKey, resetKey, getSrc, remember = true }) {
   const n = ids.length;
   const fresh = useCallback(
-    () => ({ key: resetKey, start: readStart(ids, storageKey), tries: 0, loaded: false }),
-    [resetKey, ids, storageKey]
+    () => ({ key: resetKey, start: remember ? readStart(ids, storageKey) : 0, tries: 0, loaded: false }),
+    [resetKey, ids, storageKey, remember]
   );
   const [st, setSt] = useState(fresh);
   const cur = st.key === resetKey ? st : fresh();
