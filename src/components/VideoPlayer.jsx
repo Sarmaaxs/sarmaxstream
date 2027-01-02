@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { pushBackHandler } from "@/lib/backStack";
 import {
@@ -8,10 +8,12 @@ import {
   SkipForward,
   Star,
   Play,
+  Download,
 } from "lucide-react";
 import { useAutoServer } from "@/lib/useAutoServer";
 import { recordContinueWatching } from "@/lib/library";
 import { imageUrl } from "@/lib/tmdb";
+import { isNative } from "@/lib/native";
 
 const SERVER_KEY = "sarmaxstream:movie-server";
 const VL =
@@ -21,52 +23,50 @@ const VIDCORE_BASE =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_VIDCORE_URL) ||
   "https://vidcore.io";
 
-const MOVIE_SERVERS = [
+const SERVERS = [
   {
     id: "vl1",
     label: "Server 1",
-    url: (id) => `https://vidlink.pro/movie/${id}?${VL}&icons=vid&player=default`,
+    url: (tv, id, s, e) =>
+      tv
+        ? `https://vidlink.pro/tv/${id}/${s}/${e}?${VL}&icons=vid&player=default&nextbutton=true`
+        : `https://vidlink.pro/movie/${id}?${VL}&icons=vid&player=default`,
+  },
+  {
+    id: "vl2",
+    label: "Server 2",
+    url: (tv, id, s, e) =>
+      tv
+        ? `https://vidlink.pro/tv/${id}/${s}/${e}?${VL}&player=jw&nextbutton=true`
+        : `https://vidlink.pro/movie/${id}?${VL}&player=jw`,
   },
   {
     id: "vs1",
-    label: "Server 2",
-    url: (id) => `https://vidsrc.to/embed/movie/${id}`,
+    label: "Server 3",
+    url: (tv, id, s, e) =>
+      tv
+        ? `https://vidsrc.to/embed/tv/${id}/${s}/${e}`
+        : `https://vidsrc.to/embed/movie/${id}`,
   },
   {
     id: "vs2",
-    label: "Server 3",
-    url: (id) => `https://vidsrc.xyz/embed/movie?tmdb=${id}`,
+    label: "Server 4",
+    url: (tv, id, s, e) =>
+      tv
+        ? `https://vidsrc.xyz/embed/tv?tmdb=${id}&season=${s}&episode=${e}`
+        : `https://vidsrc.xyz/embed/movie?tmdb=${id}`,
   },
   {
     id: "vc1",
-    label: "Server 4",
-    url: (id) => `${VIDCORE_BASE}/embed/movie/${id}?${VC}`,
+    label: "Server 5",
+    url: (tv, id, s, e) =>
+      tv
+        ? `${VIDCORE_BASE}/embed/tv/${id}/${s}/${e}?${VC}`
+        : `${VIDCORE_BASE}/movie/${id}?${VC}`,
   },
 ];
 
-const TV_SERVERS = [
-  {
-    id: "vc1",
-    label: "Server 1",
-    url: (id, s, e) => `${VIDCORE_BASE}/embed/tv/${id}/${s}/${e}?${VC}`,
-  },
-  {
-    id: "vl1",
-    label: "Server 2",
-    url: (id, s, e) =>
-      `https://vidlink.pro/tv/${id}/${s}/${e}?${VL}&icons=vid&player=default&nextbutton=true`,
-  },
-  {
-    id: "vs1",
-    label: "Server 3",
-    url: (id, s, e) => `https://vidsrc.to/embed/tv/${id}/${s}/${e}`,
-  },
-  {
-    id: "vs2",
-    label: "Server 4",
-    url: (id, s, e) => `https://vidsrc.xyz/embed/tv?tmdb=${id}&season=${s}&episode=${e}`,
-  },
-];
+const SERVER_IDS = SERVERS.map((x) => x.id);
 
 export default function VideoPlayer({
   open,
@@ -95,22 +95,44 @@ export default function VideoPlayer({
   const hasId = tmdbId !== undefined && tmdbId !== null && String(tmdbId).trim() !== "";
   const id = hasId ? encodeURIComponent(String(tmdbId).trim()) : "";
 
-  const activeServers = tv ? TV_SERVERS : MOVIE_SERVERS;
-  const serverIds = useMemo(() => activeServers.map((x) => x.id), [activeServers]);
-  const buildUrl = (srv, mediaId, seasonNum, epNum) =>
-    tv ? srv.url(mediaId, seasonNum, epNum) : srv.url(mediaId);
+  const resetTimerRef = useRef(null);
+  const mountedRef = useRef(true);
 
-  const { index, onLoad, failedAll, retry, switchServer, selectServer } = useAutoServer({
-    ids: serverIds,
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (resetTimerRef.current) {
+        window.clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const scheduleStatusReset = (nextState, nextJob = null, ms = 2500) => {
+    if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current) return;
+      setTorrentState(nextState);
+      setTorrentJob(nextJob);
+    }, ms);
+  };
+
+  const { index, onLoad, failedAll, retry, switchServer } = useAutoServer({
+    ids: SERVER_IDS,
     storageKey: SERVER_KEY,
-    remember: false, // always start on Server 1 (VidLink for movies, VidCore for TV)
+    remember: false, // always start on Server 1
     resetKey: `${tmdbId}|${mediaType}|${s}|${e}|${open}`,
-    getSrc: (i) => (hasId ? buildUrl(activeServers[i], id, s, e) : ""),
+    getSrc: (i) => (hasId ? SERVERS[i].url(tv, id, s, e) : ""),
   });
 
-  const safeIndex = index >= 0 && index < activeServers.length ? index : 0;
-  const src = hasId ? buildUrl(activeServers[safeIndex], id, s, e) : "";
+  const safeIndex = index >= 0 && index < SERVERS.length ? index : 0;
+  const src = hasId ? SERVERS[safeIndex].url(tv, id, s, e) : "";
   const [loading, setLoading] = useState(true);
+  const [torrentState, setTorrentState] = useState("idle");
+  const [torrentJob, setTorrentJob] = useState(null);
+
+  const contentKey = tv ? `tv:${tmdbId}:${s}:${e}` : `movie:${tmdbId}`;
 
   // Reset spinner when the movie, episode, or server changes
   useEffect(() => {
@@ -120,6 +142,162 @@ export default function VideoPlayer({
     }
     setLoading(true);
   }, [open, hasId, src]);
+
+  // Reset torrent state when switching titles/episodes or reopening
+  useEffect(() => {
+    if (resetTimerRef.current) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    setTorrentJob(null);
+    setTorrentState("idle");
+  }, [contentKey, open]);
+
+  // Poll native torrent status when active
+  useEffect(() => {
+    if (
+      !open ||
+      !isNative ||
+      !hasId ||
+      !torrentJob ||
+      !["checking-torrent", "queued", "downloading", "paused"].includes(
+        torrentJob.state
+      )
+    ) {
+      return undefined;
+    }
+
+    const native = typeof window !== "undefined" ? window.SxNative : null;
+    const statusFn = native?.torrentStatus || native?.getDownloadStatus;
+    if (typeof statusFn !== "function") return undefined;
+
+    const timer = window.setInterval(() => {
+      try {
+        const raw = statusFn.call(native, contentKey);
+        if (!raw || !mountedRef.current) return;
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (parsed && typeof parsed === "object") {
+          setTorrentJob(parsed);
+          if (parsed.state) setTorrentState(parsed.state);
+        } else if (typeof parsed === "string") {
+          setTorrentState(parsed);
+        }
+      } catch {
+        // Best-effort status polling
+      }
+    }, 1400);
+
+    return () => window.clearInterval(timer);
+  }, [open, hasId, contentKey, torrentJob?.state]);
+
+  const findTorrentMagnet = async (movieTitle, releaseYear) => {
+    if (!movieTitle) return null;
+    try {
+      const yts = await searchYTS(movieTitle, releaseYear);
+      if (yts) return yts;
+    } catch (err) {
+      console.warn("YTS miss:", err);
+    }
+
+    try {
+      const apibay = await searchApibay(movieTitle, releaseYear);
+      if (apibay) return apibay;
+    } catch (err) {
+      console.warn("apibay miss:", err);
+    }
+
+    return null;
+  };
+
+  const searchYTS = async (movieTitle, releaseYear) => {
+    const q = releaseYear ? `${movieTitle} ${releaseYear}` : movieTitle;
+    const url = `https://yts.mx/api/v2/list_movies.json?query_term=${encodeURIComponent(
+      q
+    )}&limit=1&sort_by=seeds`;
+    const ctrl = new AbortController();
+    const t = window.setTimeout(() => ctrl.abort(), 7000);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal });
+      if (!res.ok) return null;
+      const json = await res.json();
+      const movie = json?.data?.movies?.[0];
+      const torrents = Array.isArray(movie?.torrents) ? [...movie.torrents] : [];
+      const best = torrents.sort((a, b) => (b.seeds || 0) - (a.seeds || 0))[0];
+      if (!best?.hash) return null;
+      return `magnet:?xt=urn:btih:${best.hash}&dn=${encodeURIComponent(
+        movie.title_long || movieTitle
+      )}&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.tracker.cl%3A1337%2Fannounce`;
+    } finally {
+      window.clearTimeout(t);
+    }
+  };
+
+  const searchApibay = async (movieTitle, releaseYear) => {
+    const q = releaseYear ? `${movieTitle} ${releaseYear}` : movieTitle;
+    const url = `https://apibay.org/q.php?q=${encodeURIComponent(q)}&cat=200`;
+    const ctrl = new AbortController();
+    const t = window.setTimeout(() => ctrl.abort(), 7000);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal });
+      if (!res.ok) return null;
+      const json = await res.json();
+      if (!Array.isArray(json)) return null;
+      const hit = json
+        .filter(
+          (r) =>
+            r.info_hash &&
+            r.info_hash !== "0000000000000000000000000000000000000000"
+        )
+        .sort((a, b) => Number(b.seeders || 0) - Number(a.seeders || 0))[0];
+      if (!hit) return null;
+      return `magnet:?xt=urn:btih:${hit.info_hash}&dn=${encodeURIComponent(
+        hit.name
+      )}&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce`;
+    } finally {
+      window.clearTimeout(t);
+    }
+  };
+
+  const handleTorrentDownload = async () => {
+    const native = typeof window !== "undefined" ? window.SxNative : null;
+    if (typeof native?.startTorrentDownload !== "function") {
+      console.warn("SxNative.startTorrentDownload not available");
+      setTorrentState("error");
+      scheduleStatusReset("idle", null, 2500);
+      return;
+    }
+
+    setTorrentState("searching");
+    setTorrentJob({ state: "searching" });
+
+    try {
+      const magnet = await findTorrentMagnet(title, year);
+      if (!mountedRef.current) return;
+      if (!magnet) {
+        setTorrentState("notfound");
+        setTorrentJob({ state: "notfound" });
+        scheduleStatusReset("idle", null, 2500);
+        return;
+      }
+
+      const raw = native.startTorrentDownload(contentKey, magnet);
+      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!mountedRef.current) return;
+      if (parsed && typeof parsed === "object") {
+        setTorrentJob(parsed);
+        setTorrentState(parsed.state || "queued");
+      } else {
+        setTorrentJob({ state: "queued" });
+        setTorrentState("queued");
+      }
+    } catch (err) {
+      console.error("Torrent download failed:", err);
+      if (!mountedRef.current) return;
+      setTorrentState("error");
+      setTorrentJob({ state: "error" });
+      scheduleStatusReset("idle", null, 2500);
+    }
+  };
 
   // Remember for "Continue Watching"
   useEffect(() => {
@@ -201,6 +379,29 @@ export default function VideoPlayer({
       ? episodes[episodes.length - 1].episode_number
       : null;
   const goEp = (n) => onEpisodeChange && onEpisodeChange(s, n);
+
+  const isBusyDownloading = [
+    "searching",
+    "checking-torrent",
+    "queued",
+    "downloading",
+    "complete",
+  ].includes(torrentState);
+
+  const downloadButtonLabel = (() => {
+    if (torrentState === "searching") return "Searching…";
+    if (torrentState === "checking-torrent" || torrentState === "queued")
+      return "Preparing…";
+    if (torrentState === "downloading") {
+      return typeof torrentJob?.progress === "number"
+        ? `Downloading ${torrentJob.progress}%`
+        : "Downloading…";
+    }
+    if (torrentState === "complete") return "Downloaded";
+    if (torrentState === "notfound") return "No torrent found";
+    if (torrentState === "error") return "Download error";
+    return "Download Torrent";
+  })();
 
   const episodesBlock = tv && (
     <section>
@@ -420,22 +621,21 @@ export default function VideoPlayer({
 
           {/* controls under the player */}
           <div className="px-3 sm:px-0 pt-3 flex flex-wrap items-center gap-2">
-            <div className="flex flex-wrap items-center gap-1.5 mr-auto">
-              {activeServers.map((srv, i) => (
-                <button
-                  key={srv.id}
-                  type="button"
-                  onClick={() => selectServer(i)}
-                  className={`h-8 px-3 rounded-full text-xs font-semibold border transition ${
-                    safeIndex === i
-                      ? "bg-primary text-primary-foreground border-primary"
-                      : "bg-white/10 border-white/15 hover:bg-white/15"
-                  }`}
-                >
-                  {srv.label}
-                </button>
-              ))}
-            </div>
+            {isNative && (
+              <button
+                onClick={handleTorrentDownload}
+                disabled={isBusyDownloading}
+                className="h-9 px-3 rounded-full bg-white/10 border border-white/15 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 hover:bg-white/15 transition"
+                aria-label={`Download torrent for ${title}`}
+              >
+                {torrentState === "searching" ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                {downloadButtonLabel}
+              </button>
+            )}
 
             {tv && (
               <>
